@@ -45,6 +45,8 @@ class MediaRuntime(private val backend: MediaBackend) : AutoCloseable {
 
     fun tick() = sessions.values.forEach(MediaSession::tick)
 
+    fun forEachSession(action: (MediaSession) -> Unit) = sessions.values.forEach(action)
+
     fun session(screenId: String): MediaSession? = sessions[screenId]
 
     override fun close() {

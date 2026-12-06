@@ -18,7 +18,8 @@
         "EarlyAtlasAnimationMixin",
         "InteractionScreenMixin",
         "BetterF3MoonPhaseMixin",
-        "Blaze3DValidationMixin"
+        "Blaze3DValidationMixin",
+        "SoundEngineMixin"
     ],
     "injectors": {
         "defaultRequire": 1

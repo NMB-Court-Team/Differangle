@@ -28,6 +28,7 @@ import java.util.concurrent.CompletionException
 interface TextureMediaSession : MediaSession {
     fun textureView(): GpuTextureView?
     val failure: String?
+    fun beforeSoundReload() = Unit
 }
 
 class ImageMediaBackend(

@@ -161,6 +161,8 @@ class CameraRuntime : AutoCloseable {
 
     fun mediaSession(screenId: String) = media.session(screenId)
 
+    fun beforeSoundReload() = media.forEachSession { (it as? TextureMediaSession)?.beforeSoundReload() }
+
     fun switchMode(value: CameraMode) {
         RenderSystem.assertOnRenderThread()
         config.saveMode(value)

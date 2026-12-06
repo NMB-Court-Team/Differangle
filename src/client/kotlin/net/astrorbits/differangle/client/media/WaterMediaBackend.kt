@@ -150,18 +150,7 @@ private class WaterMediaSession(
         if (active.error()) fail(IllegalStateException("WaterMedia playback failed"))
         updateSourceResolution(active)
         if (!active.live() && active.duration() > 0L) resolvedDurationMillis = active.duration()
-        if (config.playing && !config.loop && active.ended() && !pendingSeek) {
-            if (resolvedDurationMillis == 0L) resolvedDurationMillis = active.time().coerceAtLeast(0L)
-            localEnded = true
-            playerGeneration++
-            player = null
-            audioOutput = null
-            active.release()
-            synchronized(frameLock) { hasPendingFrame = false }
-            texture?.close()
-            texture = null
-            return
-        }
+        if (finishIfEnded(active)) return
         updateAudio(active)
         applyPendingSeek(active)
         monitorVideoFrames(active)
@@ -169,6 +158,26 @@ private class WaterMediaSession(
             synchronizationTicks = 0
             synchronizePlayback(active)
         }
+    }
+
+    override fun beforeSoundReload() {
+        val active = player ?: return
+        if (audioOutput == null || finishIfEnded(active)) return
+        releasePlayer()
+        attempted = false
+        synchronizationTicks = 0
+    }
+
+    private fun finishIfEnded(active: MediaPlayer): Boolean {
+        if (!config.playing || config.loop || !active.ended() || pendingSeek) return false
+        if (resolvedDurationMillis == 0L) resolvedDurationMillis = active.time().coerceAtLeast(0L)
+        localEnded = true
+        try {
+            releasePlayer()
+        } finally {
+            closeTexture()
+        }
+        return true
     }
 
     private fun createPlayer(mrl: MRL) {
@@ -215,7 +224,7 @@ private class WaterMediaSession(
             pendingSeek = config.positionSeconds > 0.0 || config.playing
         } catch (cause: Throwable) {
             if (created != null) {
-                runCatching(created::release).onFailure(cause::addSuppressed)
+                runCatching(::releasePlayer).onFailure(cause::addSuppressed)
             } else {
                 runCatching { output?.release() }.onFailure(cause::addSuppressed)
                 runCatching { audioOutput?.engine?.release() }.onFailure(cause::addSuppressed)
@@ -332,20 +341,15 @@ private class WaterMediaSession(
             recoveryCount,
         )
 
-        // Invalidate the old callback before release, but retain the uploaded texture so the screen
-        // continues displaying its last valid frame until the replacement player produces one.
-        playerGeneration++
-        player = null
+        // Keep the uploaded texture visible until the replacement produces a frame.
         attempted = false
-        audioOutput = null
         synchronizationTicks = 0
         playerStartedNanos = 0L
         pendingSeek = false
         lastCapturedFrameNanos = 0L
         observedPlayerTime = -1L
         observedPlayerTimeNanos = 0L
-        active.release()
-        synchronized(frameLock) { hasPendingFrame = false }
+        releasePlayer()
         try {
             // Bilibili playback uses expiring resolved DASH URLs. Reloading the MRL obtains fresh
             // stream URLs as well as resetting FFmpeg's demux/decode state.
@@ -418,22 +422,38 @@ private class WaterMediaSession(
         LOGGER.warn("Could not play media {}: {}", config.sourceUrl, failure, cause)
     }
 
+    private fun releasePlayer() {
+        val active = player
+        playerGeneration++
+        player = null
+        audioOutput = null
+        try {
+            active?.release()
+        } finally {
+            synchronized(frameLock) { hasPendingFrame = false }
+        }
+    }
+
+    private fun closeTexture() {
+        val current = texture
+        texture = null
+        current?.close()
+    }
+
     @Synchronized
     override fun close() {
         if (closed) return
         closed = true
-        playerGeneration++
-        audioOutput = null
-        player?.release()
-        player = null
-        synchronized(frameLock) {
-            hasPendingFrame = false
-            pendingPixels = IntArray(0)
-            pendingWidth = 0
-            pendingHeight = 0
+        try {
+            releasePlayer()
+        } finally {
+            synchronized(frameLock) {
+                pendingPixels = IntArray(0)
+                pendingWidth = 0
+                pendingHeight = 0
+            }
+            closeTexture()
         }
-        texture?.close()
-        texture = null
     }
 
     companion object {
