@@ -66,10 +66,20 @@ dependencies {
 
     implementation("net.fabricmc.fabric-api:fabric-api:${project.property("fabric_version")}")
 
-    // Cross-platform media playback. These remain external Fabric dependencies so Differangle does
-    // not redistribute WaterMedia or its native bundle inside its own jar. Both are client-only.
-    "clientImplementation"("maven.modrinth:G922NeHS:qvK4FaDU") // WaterMedia 3.0.3
-    "clientRuntimeOnly"("maven.modrinth:4997XcoK:AnGvGsnj") // WaterMedia Binaries 3.0.3
+    // Keep WaterMedia and its native bundle on the client classpath only.
+    val installedWaterMedia = file("run/mods/watermedia-3.0.5.jar")
+    val waterMediaJar = providers.gradleProperty("waterMediaJar")
+        .map { file(it) }
+        .orElse(provider {
+            installedWaterMedia.takeIf { it.isFile } ?: file("../watermedia/build/libs/watermedia-3.0.5.jar")
+        })
+        .map {
+            require(it.isFile) { "WaterMedia 3.0.5 JAR not found at $it. Set -PwaterMediaJar to its path." }
+            it
+        }
+    val waterMediaBinaries = file("run/mods/watermedia_binaries-3.0.4.jar")
+    "clientImplementation"(files(waterMediaJar))
+    "clientRuntimeOnly"(if (waterMediaBinaries.isFile) files(waterMediaBinaries) else "maven.modrinth:4997XcoK:1SMre5UN")
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.1")
 }

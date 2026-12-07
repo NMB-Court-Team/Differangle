@@ -79,11 +79,13 @@ ScreenBlockEntity / ScreenConfig（服务端持久化并同步）
 
 ## WaterMedia 依赖与 Bilibili 解析
 
-客户端要播放视频需要安装 WaterMedia 和 WaterMedia Binaries 3.0.3。缺少 WaterMedia 时客户端仍可启动，图片屏幕正常，视频和 Bilibili 屏幕保持空白，启动日志记录一条警告。专用服务端不需要安装这两个模组。Binaries 按当前系统提取并校验 FFmpeg 原生库，支持以下平台。
+客户端播放视频需要安装 WaterMedia 3.0.5 和 [WaterMedia Binaries 3.0.4](https://modrinth.com/mod/watermedia-binaries/version/1SMre5UN)。缺少 WaterMedia 时客户端仍可启动，图片屏幕正常，视频和 Bilibili 屏幕保持空白，启动日志记录一条警告。专用服务端不需要安装这两个模组。Binaries 按当前系统提取并校验 FFmpeg 原生库，支持以下平台。
 
 - Windows x86-64；
 - Linux x86-64、ARM64；
 - macOS x86-64、ARM64。
+
+Windows 上并行运行多个客户端时，如果 WaterMedia 初始化 FFmpeg 报 `AccessDeniedException`，可在启动器中为每个实例设置 `-Djava.io.tmpdir`，指向各自已存在且可写的目录。
 
 WaterMedia 的 `BiliBiliPlatform` 直接调用 Bilibili API，当前能解析普通投稿、分P、番剧、直播和 `b23.tv` 短链接，并生成带请求头的 DASH 视频/音频来源。Differangle 首期界面仍只承诺普通投稿 URL。WaterMedia 解析器取得：
 
@@ -160,4 +162,4 @@ WaterMedia 的 `ALEngine` 在 Minecraft 已创建的 OpenAL 上下文中输出�
 - **待回归**：在游戏世界中分别播放真实图片、MP4 和 Bilibili 地址，并验证多屏幕卸载、换维度和长时间播放。
 - **待实现**：WebP、临时 URL 无缝恢复、客户端服务器信任确认、跨屏幕资源共享和原生 GPU 纹理零拷贝。
 
-WaterMedia 与 WaterMedia Binaries 3.0.3 使用 Defensive Public Source (Non-Commercial) License v1.0.1。两个模组均作为外部依赖安装。
+WaterMedia 和 WaterMedia Binaries 使用 Defensive Public Source (Non-Commercial) License v1.0.1，均作为外部依赖安装。

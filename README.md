@@ -8,17 +8,17 @@ Fabric / Minecraft 26.2 多视角摄像机项目，使用 Kotlin 和 Java 25。�
 
 ## 方案选择
 
-按[开发设计文档](docs/Multi-Viewport%20Camera%20——%20开发设计文档.md)提供 Texture Camera 与 Embedded：Texture 为每个 Camera 保存颜色/深度 Target，多个 Screen 共享缓存；Embedded 每帧按 Screen 直接绘制地形、原版实体/方块实体、粒子、雨雪和云，不再因开启这些图层而回退 Texture。Embedded 保留原版材质，并使用独立相机深度和主世界遮挡检测，详见 [接入说明](docs/embedded-native-content.md)。尚不兼容 Iris / Sodium。
+Texture 为每台摄像机保留颜色和深度缓存，多个屏幕可以共享。Embedded 每帧按屏幕绘制地形、实体、方块实体、粒子、雨雪和云，保留原版材质，使用独立摄像机深度和主世界遮挡检测。两种模式均支持 Sodium。Iris 光影后端仅用于 Texture，Embedded 使用基础渲染。见 [Embedded 接入说明](docs/embedded-native-content.md)和 [Sodium / Iris 兼容说明](docs/render-compatibility.md)。
 
 实现与约束见[核心层实现说明](docs/core-implementation.md)。
 
-实体摄像机与显示屏已接入持久化、UUID 绑定、右键设置、支架几何、黑屏、单面显示与两点插值，见[使用说明](docs/world-resources.md)。完整轨迹、Replay 适配和镜子仍属后续阶段，设计见[方案文档](docs/camera-entity-screen-blocks.md)。带 NBT 的屏幕复制保留摄像机绑定，仅生成新的屏幕 UUID。
+摄像机和显示屏随世界保存，支持 UUID 绑定、右键设置和两点插值。带 NBT 的屏幕复制保留摄像机绑定，并生成新的屏幕 UUID。屏幕可切换为 Texture 镜子，录像可通过 `ReplayScreens` 写回屏幕状态。见[使用说明](docs/world-resources.md)和[镜子说明](docs/mirrors.md)。
 
 网络媒体屏幕现已接入 Bilibili 普通投稿视频 URL、HTTP/HTTPS MP4 URL 和 PNG/JPEG 图片 URL，并提供声音开关、音量与距离衰减配置。视频使用外部依赖 WaterMedia 3 和 WaterMedia Binaries，覆盖 Windows x86-64、Linux x86-64/ARM64、macOS Intel/Apple Silicon；使用方式、依赖与限制见[网络媒体屏幕说明](docs/media-screens.md)。
 
 ## 构建与测试
 
-设置 `JAVA_HOME` 指向 JDK 25，然后执行：
+设置 `JAVA_HOME` 指向 JDK 25。将 `watermedia-3.0.5.jar` 放入 `run/mods`，或在相邻 `watermedia` 仓库生成 `../watermedia/build/libs/watermedia-3.0.5.jar`。也可以用 `-PwaterMediaJar=<路径>` 指定同版本 JAR。Binaries 3.0.4 优先使用 `run/mods` 中的 JAR，缺少时从 Modrinth 下载。
 
 ```powershell
 .\gradlew.bat build
