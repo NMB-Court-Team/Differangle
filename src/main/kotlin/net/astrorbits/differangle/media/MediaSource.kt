@@ -107,7 +107,7 @@ data class MediaConfig(
     companion object {
         const val MAX_URL_LENGTH = 2048
         const val MAX_SOURCE_HEIGHT = 4320
-        const val MAX_VOLUME = 3f
+        const val MAX_VOLUME = 4f
     }
 }
 
