@@ -251,6 +251,14 @@ class AudioBindingGameTest : FabricClientGameTest {
                 check(alGetSourcef(it, AL_REFERENCE_DISTANCE) == 0f)
                 check(alGetSourcef(it, AL_GAIN) == 0.8f)
             }
+            val movingSpeakers = request.speakers.toMutableList()
+            val closer = request.copy(speakers = movingSpeakers, config = request.config.copy(audibleDistance = 16f))
+            spatial.update(closer)
+            movingSpeakers[0] = right.copy(x = 6.0)
+            spatial.update(closer)
+            check(position(sources[0]) == listOf(6f, 1f, 2f))
+            check(sources.all { alGetSourcef(it, AL_MAX_DISTANCE) == 16f && alGetSourcef(it, AL_GAIN) == 0.8f })
+
             val amplified = request.copy(config = request.config.copy(volume = 4f))
             spatial.update(amplified)
             check(sources.all { alGetSourcef(it, AL_GAIN) == 4f && alGetSourcef(it, AL_MAX_GAIN) == 4f })
