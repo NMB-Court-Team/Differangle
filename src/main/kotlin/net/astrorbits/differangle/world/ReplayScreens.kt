@@ -11,6 +11,8 @@ import net.minecraft.server.level.ServerLevel
  * 必须在服务端主线程调用。坐标上没有已加载的屏幕、来源或衰减无法识别、地址不合法，或宽高、分辨率、帧率超出屏幕允许范围时返回 false，屏幕保持原样。
  * 宽高要在 0.125 到 64，分辨率每边 16 到 8192 且像素数不超过 33554432，帧率 1 到 240。
  * [layout] 为空时不改宽高、分辨率、帧率和镜子，来源、地址和播放字段仍会写回。来源是摄像机时忽略地址。
+ * [durationMillis] 是调用方已知的媒体总时长，0 表示不知道、沿用屏幕当前值；来源类型或地址与屏幕当前值不同时，
+ * 屏幕时长先按 [durationMillis] 重置（0 即清零），由客户端重新测量后上报。
  */
 object ReplayScreens {
     data class ScreenLayout(
@@ -35,7 +37,7 @@ object ReplayScreens {
         attenuation: String,
         audibleDistance: Float,
     ): Boolean = apply(
-        level, pos, sourceType, url, playing, loop, positionSeconds, volume, audioEnabled, attenuation, audibleDistance, null,
+        level, pos, sourceType, url, playing, loop, positionSeconds, volume, audioEnabled, attenuation, audibleDistance, null, 0L,
     )
 
     fun apply(
@@ -51,20 +53,47 @@ object ReplayScreens {
         attenuation: String,
         audibleDistance: Float,
         layout: ScreenLayout?,
+    ): Boolean = apply(
+        level, pos, sourceType, url, playing, loop, positionSeconds, volume, audioEnabled, attenuation, audibleDistance, layout, 0L,
+    )
+
+    fun apply(
+        level: ServerLevel,
+        pos: BlockPos,
+        sourceType: String,
+        url: String,
+        playing: Boolean,
+        loop: Boolean,
+        positionSeconds: Double,
+        volume: Float,
+        audioEnabled: Boolean,
+        attenuation: String,
+        audibleDistance: Float,
+        layout: ScreenLayout?,
+        durationMillis: Long,
     ): Boolean {
         val screen = runCatching { CameraController.screen(level, pos) }.getOrNull() ?: return false
         val type = runCatching { MediaSourceType.parse(sourceType) }.getOrNull() ?: return false
         val falloff = runCatching { AudioAttenuation.parse(attenuation) }.getOrNull() ?: return false
         val config = runCatching {
-            val media = screen.config.media.copy(
+            val current = screen.config.media
+            val sourceUrl = if (type.isMedia) url else ""
+            val sourceChanged = current.sourceType != type || current.sourceUrl != sourceUrl
+            val duration = when {
+                sourceChanged -> durationMillis.coerceAtLeast(0L)
+                durationMillis > 0L -> durationMillis
+                else -> current.durationMillis
+            }
+            val media = current.copy(
                 sourceType = type,
-                sourceUrl = if (type.isMedia) url else "",
+                sourceUrl = sourceUrl,
                 playing = playing,
                 loop = loop,
                 audioEnabled = audioEnabled,
                 volume = volume.coerceIn(0f, 1f),
                 attenuation = falloff,
                 audibleDistance = audibleDistance.coerceIn(1f, 256f),
+                durationMillis = duration,
             ).anchored(level.gameTime, positionSeconds.coerceAtLeast(0.0))
             val sized = if (layout == null) screen.config else screen.config.copy(
                 width = layout.width,

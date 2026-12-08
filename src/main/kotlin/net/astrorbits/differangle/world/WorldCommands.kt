@@ -467,7 +467,7 @@ object WorldCommands {
                         }
                         "duration" -> {
                             require(raw.size == 8) { "Expected a screen revision and duration in milliseconds." }
-                            if (screen.revision != raw[6].toLong() || media.durationMillis != 0L) return 0
+                            if (screen.revision != raw[6].toLong()) return 0
                             val duration = raw[7].toLong()
                             require(duration > 0L) { "Expected a positive media duration." }
                             media.copy(durationMillis = duration)
