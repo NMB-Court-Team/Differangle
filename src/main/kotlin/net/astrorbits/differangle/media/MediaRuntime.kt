@@ -10,7 +10,6 @@ data class MediaRequest(
 ) {
     init {
         require(x.isFinite() && y.isFinite() && z.isFinite())
-        require(speakers.size <= 2)
     }
 }
 

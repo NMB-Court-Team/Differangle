@@ -20,8 +20,9 @@ class ScreenBlockEntity(pos: BlockPos, state: BlockState) : BlockEntity(WorldRes
     var speakers: List<SpeakerBinding> = emptyList(); private set
     fun bindSpeakers(value: List<SpeakerBinding>) {
         check(level?.isClientSide != true)
-        require(value.size in 1..2 && value.map { it.uuid }.distinct().size == value.size)
-        speakers = value.toList()
+        val bindings = value.distinctBy { it.uuid }
+        if (speakers == bindings) return
+        speakers = bindings
         changed()
     }
     private var savedDimension = ""
@@ -67,10 +68,7 @@ class ScreenBlockEntity(pos: BlockPos, state: BlockState) : BlockEntity(WorldRes
         out.putString("screen_dimension", level?.dimension()?.identifier()?.toString() ?: savedDimension)
         out.putLong("revision", revision)
         config.save(out)
-        speakers.forEachIndexed { index, speaker ->
-            out.putString("speaker_${index}_uuid", speaker.uuid.toString())
-            out.putLong("speaker_${index}_pos", speaker.pos.asLong())
-        }
+        if (speakers.isNotEmpty()) out.store("speakers", SpeakerBinding.LIST_CODEC, speakers)
     }
     override fun loadAdditional(input: ValueInput) {
         super.loadAdditional(input)
@@ -80,9 +78,11 @@ class ScreenBlockEntity(pos: BlockPos, state: BlockState) : BlockEntity(WorldRes
         savedDimension = input.getStringOr("screen_dimension", "")
         revision = input.getLongOr("revision", 0L)
         config = ScreenConfig.load(input)
-        speakers = (0..1).mapNotNull { index ->
-            ScreenConfig.uuid(input.getStringOr("speaker_${index}_uuid", ""))?.let {
-                SpeakerBinding(it, BlockPos.of(input.getLongOr("speaker_${index}_pos", 0L)))
+        speakers = input.read("speakers", SpeakerBinding.LIST_CODEC).orElseGet {
+            SpeakerBinding.legacy { index ->
+                ScreenConfig.uuid(input.getStringOr("speaker_${index}_uuid", ""))?.let {
+                    SpeakerBinding(it, BlockPos.of(input.getLongOr("speaker_${index}_pos", 0L)))
+                }
             }
         }.distinctBy { it.uuid }
     }

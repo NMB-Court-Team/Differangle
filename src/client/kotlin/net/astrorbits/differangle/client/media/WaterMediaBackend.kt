@@ -10,6 +10,7 @@ import net.astrorbits.differangle.media.MediaRequest
 import net.astrorbits.differangle.media.MediaSession
 import net.astrorbits.differangle.media.MediaSourceType
 import net.astrorbits.differangle.media.MediaUrls
+import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.sounds.SoundSource
@@ -132,7 +133,13 @@ private class WaterMediaSession(
         val active = player
         if (active == null) {
             if (!CodecsAPI.ffmpegLoaded()) {
-                fail(IllegalStateException("Video playback requires the FFmpeg libraries from WaterMedia Binaries"))
+                val reason = when {
+                    CodecsAPI.ffmpegError() -> "WaterMedia failed to initialize FFmpeg. See the WaterMedia startup log."
+                    !FabricLoader.getInstance().isModLoaded("watermedia_binaries") -> "WaterMedia Binaries is not installed."
+                    WaterMediaConfig.codecs.ffmpeg.disable -> "FFmpeg is disabled in the WaterMedia configuration."
+                    else -> "WaterMedia FFmpeg is unavailable. See the WaterMedia startup log."
+                }
+                fail(IllegalStateException(reason))
                 return
             }
             val mrl = mrl ?: resolveMrl().also { this.mrl = it }

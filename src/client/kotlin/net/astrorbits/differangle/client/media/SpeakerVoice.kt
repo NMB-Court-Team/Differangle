@@ -9,11 +9,8 @@ import java.nio.ByteBuffer
 import java.util.UUID
 
 /**
- * 把外部 PCM 送进一对音箱。
- *
- * 左右声道共用一个 [org.watermedia.api.player.ALEngine]。一次 [submit] 把同一段交错立体声同时喂给两边。
- * 没有音箱坐标时返回 false，调用方应改走原来的位置语音。
- * 必须在客户端线程调用。WaterMedia 不在时返回 false。
+ * 在客户端线程向音响提交交错立体声 PCM。
+ * 没有音响坐标或无法初始化 WaterMedia 时返回 false，调用方可使用原有位置语音。
  */
 object SpeakerVoice {
     private val outputs = HashMap<UUID, SpatialAudioOutput>()

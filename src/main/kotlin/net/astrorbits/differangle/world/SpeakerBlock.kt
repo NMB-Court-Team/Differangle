@@ -1,8 +1,11 @@
 package net.astrorbits.differangle.world
 
 import com.mojang.serialization.MapCodec
+import com.mojang.serialization.codecs.RecordCodecBuilder
+import net.astrorbits.differangle.media.SpeakerChannel
 import net.minecraft.core.BlockPos
 import net.minecraft.core.HolderLookup
+import net.minecraft.core.UUIDUtil
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.BaseEntityBlock
@@ -50,4 +53,21 @@ class SpeakerBlockEntity(pos: BlockPos, state: BlockState) : BlockEntity(WorldRe
     override fun getUpdateTag(registries: HolderLookup.Provider) = saveCustomOnly(registries)
 }
 
-data class SpeakerBinding(val uuid: UUID, val pos: BlockPos)
+data class SpeakerBinding(val uuid: UUID, val pos: BlockPos, val channel: SpeakerChannel = SpeakerChannel.ALL) {
+    companion object {
+        val LIST_CODEC = RecordCodecBuilder.create<SpeakerBinding> { instance ->
+            instance.group(
+                UUIDUtil.CODEC.fieldOf("uuid").forGetter(SpeakerBinding::uuid),
+                BlockPos.CODEC.fieldOf("pos").forGetter(SpeakerBinding::pos),
+                SpeakerChannel.CODEC.fieldOf("channel").forGetter(SpeakerBinding::channel),
+            ).apply(instance, ::SpeakerBinding)
+        }.listOf()
+
+        fun legacy(read: (Int) -> SpeakerBinding?): List<SpeakerBinding> {
+            val bindings = (0..1).mapNotNull(read).distinctBy { it.uuid }
+            return bindings.mapIndexed { index, binding ->
+                binding.copy(channel = SpeakerChannel.legacy(index, bindings.size))
+            }
+        }
+    }
+}

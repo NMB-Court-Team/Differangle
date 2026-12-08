@@ -1,1 +1,11 @@
-{"model":{"type":"minecraft:model","model":"differangle:item/binding_tool"}}
+{
+  "model": {
+    "type": "minecraft:select",
+    "property": "minecraft:custom_model_data",
+    "cases": [
+      {"when": "left", "model": {"type": "minecraft:model", "model": "differangle:item/binding_tool_left"}},
+      {"when": "right", "model": {"type": "minecraft:model", "model": "differangle:item/binding_tool_right"}}
+    ],
+    "fallback": {"type": "minecraft:model", "model": "differangle:item/binding_tool"}
+  }
+}

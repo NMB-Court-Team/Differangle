@@ -26,6 +26,13 @@ java {
 loom {
     splitEnvironmentSourceSets()
 
+    if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        runs.named("client") {
+            // WaterMedia 3.0.5 replaces DLLs that other clients may have loaded from the system temp directory.
+            systemProperties.put("java.io.tmpdir", file("run").absolutePath)
+        }
+    }
+
     mods {
         register("differangle") {
             sourceSet("main")

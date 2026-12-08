@@ -4,10 +4,13 @@ import com.mojang.blaze3d.platform.InputConstants
 import com.mojang.blaze3d.systems.RenderSystem
 import net.astrorbits.differangle.camera.*
 import net.astrorbits.differangle.client.CameraRuntime
+import net.astrorbits.differangle.media.AudioEmitter
 import net.astrorbits.differangle.media.MediaSourceType
 import net.astrorbits.differangle.media.MediaRequest
 import net.astrorbits.differangle.world.*
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
+import net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.multiplayer.ClientLevel
@@ -39,6 +42,14 @@ object WorldClient {
     var blocks = listOf<ScreenBlockEntity>(); private set
     var debugCameras = listOf<CameraEntity>(); private set
     fun initialize() {
+        ClientPreAttackCallback.EVENT.register { _, player, clicks ->
+            if (player.isSpectator || player.mainHandItem.item !== WorldResources.bindingTool ||
+                !ClientPlayNetworking.canSend(BindingTool.CycleChannel.TYPE)) false
+            else {
+                if (!player.isUsingItem) repeat(clicks) { ClientPlayNetworking.send(BindingTool.CycleChannel) }
+                true
+            }
+        }
         val category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("differangle", "controls"))
         playbackKey = KeyMappingHelper.registerKeyMapping(
             KeyMapping("key.differangle.remote_playback", InputConstants.Type.MOUSE, GLFW.GLFW_MOUSE_BUTTON_4, category),
@@ -134,8 +145,8 @@ object WorldClient {
                 it.blockPos.x + 0.5, it.blockPos.y + 0.5, it.blockPos.z + 0.5,
                 it.speakers.map { binding ->
                     val speaker = level?.getBlockEntity(binding.pos) as? SpeakerBlockEntity
-                    net.astrorbits.differangle.media.AudioEmitter(binding.pos.x + 0.5, binding.pos.y + 0.5, binding.pos.z + 0.5,
-                        speaker?.speakerUuid == binding.uuid)
+                    AudioEmitter(binding.pos.x + 0.5, binding.pos.y + 0.5, binding.pos.z + 0.5,
+                        speaker?.speakerUuid == binding.uuid, binding.channel)
                 })
         })
         if (client.player?.permissions()?.hasPermission(Permissions.COMMANDS_GAMEMASTER) == true) {

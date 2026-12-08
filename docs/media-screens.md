@@ -85,7 +85,7 @@ ScreenBlockEntity / ScreenConfig（服务端持久化并同步）
 - Linux x86-64、ARM64；
 - macOS x86-64、ARM64。
 
-Windows 上并行运行多个客户端时，如果 WaterMedia 初始化 FFmpeg 报 `AccessDeniedException`，可在启动器中为每个实例设置 `-Djava.io.tmpdir`，指向各自已存在且可写的目录。
+Windows 上的开发客户端使用项目的 `run` 作为 JVM 临时目录。并行运行其他客户端时，在启动器中为每个实例设置 `-Djava.io.tmpdir`，指向各自已存在且可写的目录。共享目录中的 DLL 被其他客户端占用时，WaterMedia 初始化 FFmpeg 会报 `AccessDeniedException`。
 
 WaterMedia 的 `BiliBiliPlatform` 直接调用 Bilibili API，当前能解析普通投稿、分P、番剧、直播和 `b23.tv` 短链接，并生成带请求头的 DASH 视频/音频来源。Differangle 首期界面仍只承诺普通投稿 URL。WaterMedia 解析器取得：
 
