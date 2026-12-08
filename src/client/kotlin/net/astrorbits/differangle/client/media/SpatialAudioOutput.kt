@@ -2,6 +2,7 @@ package net.astrorbits.differangle.client.media
 
 import net.astrorbits.differangle.media.AudioAttenuation
 import net.astrorbits.differangle.media.AudioEmitter
+import net.astrorbits.differangle.media.MediaConfig
 import net.astrorbits.differangle.media.MediaRequest
 import net.astrorbits.differangle.media.SpeakerChannel
 import org.lwjgl.openal.AL10.*
@@ -14,7 +15,7 @@ class SpatialAudioOutput(bufferCount: Int = ALEngine.DEFAULT_BUFFER_COUNT) {
     private var allocationFailed = false
     private var lastAllocationFailure = 0L
 
-    fun update(request: MediaRequest) = synchronized(engine) {
+    fun update(request: MediaRequest, categoryGain: Float = 1f) = synchronized(engine) {
         if (engine.released()) return@synchronized
         val emitters = request.speakers.ifEmpty { listOf(AudioEmitter(request.x, request.y, request.z)) }
         val active = emitters.mapIndexedNotNull { index, emitter ->
@@ -26,6 +27,7 @@ class SpatialAudioOutput(bufferCount: Int = ALEngine.DEFAULT_BUFFER_COUNT) {
             }
         }
         val attenuation = if (request.config.attenuation == AudioAttenuation.NONE) AL_NONE else LINEAR_DISTANCE_CLAMPED
+        val gain = request.config.volume * categoryGain
         val sinks = engine.sinks()
         // The primary source drives the decoder clock even when every bound speaker is unavailable.
         sinks.drop(active.size.coerceAtLeast(1)).forEach { it.release() }
@@ -41,7 +43,9 @@ class SpatialAudioOutput(bufferCount: Int = ALEngine.DEFAULT_BUFFER_COUNT) {
             alSourcef(source, AL_REFERENCE_DISTANCE, 0f)
             alSourcef(source, AL_MAX_DISTANCE, request.config.audibleDistance)
             alSourcef(source, AL_ROLLOFF_FACTOR, 1f)
-            alSourcef(source, AL_GAIN, engine.volume())
+            // OpenAL Soft clamps gain after distance attenuation to this source's limit.
+            alSourcef(source, AL_MAX_GAIN, MediaConfig.MAX_VOLUME)
+            alSourcef(source, AL_GAIN, gain)
         }
         if (engine.sinks().size >= active.size) allocationFailed = false
     }

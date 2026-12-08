@@ -26,7 +26,6 @@ import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.net.InetAddress
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /** Cross-platform WaterMedia adapter. Software frames keep the Minecraft GPU backend abstract. */
@@ -111,7 +110,7 @@ private class WaterMediaSession(
         val active = player ?: return true
         if (old.maxVideoHeight != next.maxVideoHeight) active.quality(MediaQuality.of(next.maxVideoHeight))
         if (old.loop != next.loop) active.repeat(next.loop)
-        updateAudio(active)
+        updateAudio()
 
         val target = synchronizedPositionMillis(active)
         val actual = active.time()
@@ -158,7 +157,7 @@ private class WaterMediaSession(
         updateSourceResolution(active)
         if (!active.live() && active.duration() > 0L) resolvedDurationMillis = active.duration()
         if (finishIfEnded(active)) return
-        updateAudio(active)
+        updateAudio()
         applyPendingSeek(active)
         monitorVideoFrames(active)
         if (++synchronizationTicks >= SYNCHRONIZATION_INTERVAL_TICKS) {
@@ -226,7 +225,7 @@ private class WaterMediaSession(
             sourceResolution = null
             created.quality(MediaQuality.of(config.maxVideoHeight))
             created.repeat(config.loop)
-            updateAudio(created)
+            updateAudio()
             if (config.playing) created.start() else created.startPaused()
             pendingSeek = config.positionSeconds > 0.0 || config.playing
         } catch (cause: Throwable) {
@@ -288,10 +287,10 @@ private class WaterMediaSession(
         if (active.time() == target || active.seek(target) || active.ended()) pendingSeek = false
     }
 
-    private fun updateAudio(active: MediaPlayer) {
-        if (!config.audioEnabled) return
-        active.volume(mediaVolume())
-        audioOutput?.update(request)
+    private fun updateAudio() {
+        val output = audioOutput ?: return
+        val categoryGain = Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.RECORDS)
+        output.update(request, categoryGain)
     }
 
     private fun synchronizePlayback(active: MediaPlayer) {
@@ -378,11 +377,6 @@ private class WaterMediaSession(
         val count = DifferangleClientPlayback.signalCount()
         if (seekTokens.size != count) seekTokens = IntArray(count)
         if (DifferangleClientPlayback.pollSeek(request, seekTokens)) pendingSeek = true
-    }
-
-    private fun mediaVolume(): Int {
-        val category = Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.RECORDS)
-        return (config.volume * category * 100f).roundToInt().coerceIn(0, 100)
     }
 
     @Synchronized

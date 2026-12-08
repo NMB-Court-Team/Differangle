@@ -61,7 +61,7 @@ data class MediaConfig(
     init {
         require(sourceUrl.length <= MAX_URL_LENGTH) { "Media URL is too long" }
         require(positionSeconds.isFinite() && positionSeconds >= 0.0) { "Invalid media position" }
-        require(volume.isFinite() && volume in 0f..1f) { "Invalid media volume" }
+        require(volume.isFinite() && volume in 0f..MAX_VOLUME) { "Invalid media volume" }
         require(audibleDistance.isFinite() && audibleDistance in 1f..256f) { "Invalid audible distance" }
         require(maxVideoHeight in 144..MAX_SOURCE_HEIGHT) { "Invalid maximum video height" }
         require(positionGameTime >= -1L) { "Invalid media synchronization time" }
@@ -107,6 +107,7 @@ data class MediaConfig(
     companion object {
         const val MAX_URL_LENGTH = 2048
         const val MAX_SOURCE_HEIGHT = 4320
+        const val MAX_VOLUME = 3f
     }
 }
 

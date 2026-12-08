@@ -102,6 +102,10 @@ class AudioBindingGameTest : FabricClientGameTest {
             aim(0.5)
             use()
 
+            world.server.runCommand("differangle screen audio 0 -59 3 true 3 none 32")
+            context.waitFor({ client ->
+                (client.level?.getBlockEntity(screenPos) as? ScreenBlockEntity)?.config?.media?.volume == 3f
+            }, 100)
             world.server.runOnServer<RuntimeException> { server ->
                 val player = server.playerList.players.single()
                 val level = server.overworld()
@@ -111,6 +115,7 @@ class AudioBindingGameTest : FabricClientGameTest {
                 val restored = ScreenBlockEntity(screen.blockPos, screen.blockState)
                 check(TypedEntityData.of(WorldResources.screenType, screen.saveWithoutMetadata(level.registryAccess())).loadInto(restored, level.registryAccess()))
                 check(restored.speakers == bindings)
+                check(restored.config.media.volume == 3f)
                 val legacy = CompoundTag()
                 bindings.take(2).forEachIndexed { index, binding ->
                     legacy.putString("speaker_${index}_uuid", binding.uuid.toString())
@@ -164,7 +169,7 @@ class AudioBindingGameTest : FabricClientGameTest {
         val left = AudioEmitter(-3.0, 1.0, 2.0, channel = SpeakerChannel.LEFT)
         val right = AudioEmitter(3.0, 1.0, 2.0, channel = SpeakerChannel.RIGHT)
         val all = AudioEmitter(0.0, 1.0, 6.0, channel = SpeakerChannel.ALL)
-        val request = MediaRequest(MediaConfig(audibleDistance = 32f), speakers = listOf(right, all, left))
+        val request = MediaRequest(MediaConfig(volume = 0.8f, audibleDistance = 32f), speakers = listOf(right, all, left))
         val pcm = ByteBuffer.allocateDirect(48000 * 4).order(ByteOrder.nativeOrder())
         pcm.putShort(0, 12000)
         pcm.putShort(2, 4000)
@@ -174,7 +179,6 @@ class AudioBindingGameTest : FabricClientGameTest {
         fun position(source: Int): List<Float> = FloatArray(3).also { alGetSourcefv(source, AL_POSITION, it) }.toList()
         fun queued() = output.sinks().map { alGetSourcei(it.source(), AL_BUFFERS_QUEUED) }
         try {
-            call("volume", 0.8f)
             spatial.update(request)
             sources = output.sinks().map { it.source() }.toIntArray()
             check(sources.size == 3 && sources.toSet().size == 3 && sources[0] == output.source())
@@ -190,6 +194,14 @@ class AudioBindingGameTest : FabricClientGameTest {
                 check(alGetSourcef(it, AL_REFERENCE_DISTANCE) == 0f)
                 check(alGetSourcef(it, AL_GAIN) == 0.8f)
             }
+            val amplified = request.copy(config = request.config.copy(volume = 3f))
+            spatial.update(amplified)
+            check(sources.all { alGetSourcef(it, AL_GAIN) == 3f && alGetSourcef(it, AL_MAX_GAIN) == 3f })
+            spatial.update(amplified, categoryGain = 0.5f)
+            check(sources.all { alGetSourcef(it, AL_GAIN) == 1.5f })
+            spatial.update(amplified.copy(config = amplified.config.copy(volume = 0f)))
+            check(sources.all { alGetSourcef(it, AL_GAIN) == 0f })
+            spatial.update(request)
             repeat(2) { check(call("upload", pcm) == true) }
             check(queued() == listOf(2, 2, 2))
             check(call("upload", pcm) == false)
@@ -230,6 +242,6 @@ class AudioBindingGameTest : FabricClientGameTest {
         output.release() // Closing and a late game-thread update are safe after decoder teardown.
         spatial.update(request)
         check(alGetError() == AL_NO_ERROR)
-        println("NATIVE AUDIO PASS: left/right PCM separation, all-channel mix, synchronized queues, live rebinding and release")
+        println("NATIVE AUDIO PASS: gain 0 to 3, left/right PCM separation, all-channel mix, live rebinding and release")
     }
 }

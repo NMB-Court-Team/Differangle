@@ -52,7 +52,7 @@ ScreenBlockEntity / ScreenConfig（服务端持久化并同步）
 | `loop` | `false` | 播放结束后是否循环 |
 | `positionSeconds` | `0` | 同步用的播放基准位置 |
 | `audioEnabled` | `true` | 是否产生声音 |
-| `volume` | `1` | `0..1` |
+| `volume` | `1` | `0..3` |
 | `attenuation` | `linear` | `none` 或 `linear` |
 | `audibleDistance` | `32` | 线性衰减的最大方块距离 |
 | `maxVideoHeight` | `4320` | Bilibili 来源画质上限 |
