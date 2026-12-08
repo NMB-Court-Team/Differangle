@@ -71,7 +71,7 @@
   "differangle.screen.editor.field.pitch": "X rotation (°)",
   "differangle.screen.editor.field.roll": "Z rotation (°)",
   "differangle.screen.editor.field.url": "Media URL",
-  "differangle.screen.editor.field.volume": "Volume (0-3)",
+  "differangle.screen.editor.field.volume": "Volume",
   "differangle.screen.editor.field.distance": "Audible distance",
   "differangle.screen.editor.field.maxHeight": "Bilibili max height",
   "differangle.screen.editor.media.source": "Source: %s",

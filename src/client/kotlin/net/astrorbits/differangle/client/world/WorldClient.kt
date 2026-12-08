@@ -150,7 +150,7 @@ object WorldClient {
                 })
         })
         if (client.player?.permissions()?.hasPermission(Permissions.COMMANDS_GAMEMASTER) == true) {
-            val unmeasured = blocks.filter { !it.config.mirror && it.config.media.sourceType.isVideo && it.config.media.durationMillis == 0L }
+            val unmeasured = blocks.filter { it.config.media.sourceType.isVideo && it.config.media.durationMillis == 0L }
             durationReports.keys.retainAll(unmeasured.map { it.screenUuid }.toSet())
             for (block in unmeasured) {
                 if (durationReports[block.screenUuid] == block.revision) continue

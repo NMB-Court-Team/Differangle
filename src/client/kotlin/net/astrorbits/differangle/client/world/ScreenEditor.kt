@@ -15,6 +15,7 @@ import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.server.permissions.Permissions
+import kotlin.math.roundToInt
 
 class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.translatable("differangle.screen.editor.title")) {
     private enum class Page(val key: String) { SCREEN("screen"), TRANSFORM("transform"), MEDIA("media") }
@@ -26,6 +27,7 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
     private var mirror = entity.config.mirror
     private var sourceType = entity.config.media.sourceType
     private var audioEnabled = entity.config.media.audioEnabled
+    private var volume = entity.config.media.volume
     private var attenuation = entity.config.media.attenuation
     private var fit = entity.config.media.fit
     private var playButton: Button? = null
@@ -38,7 +40,7 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
         "resX" to c.resX.toString(), "resY" to c.resY.toString(), "fps" to c.fps.toString(), "depth" to c.frameDepth.toString(),
         "x" to c.offsetX.toString(), "y" to c.offsetY.toString(), "z" to c.offsetZ.toString(),
         "yaw" to c.yaw.toString(), "pitch" to c.pitch.toString(), "roll" to c.roll.toString(),
-        "url" to c.media.sourceUrl, "volume" to c.media.volume.toString(),
+        "url" to c.media.sourceUrl,
         "distance" to c.media.audibleDistance.toString(), "maxHeight" to c.media.maxVideoHeight.toString()) }
     private val labels = mutableListOf<Triple<Component,Int,Int>>()
     override fun init() {
@@ -88,9 +90,9 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
                     attenuation = if (attenuation == AudioAttenuation.LINEAR) AudioAttenuation.NONE else AudioAttenuation.LINEAR
                     it.message = mediaLabel("attenuation", attenuation.serializedName)
                 }.bounds(left + 204, 83, 96, 20).build())
-                listOf("volume", "distance", "maxHeight").forEachIndexed { index, key ->
-                    field(key, left + index * 102, 108, 96)
-                }
+                addRenderableWidget(VolumeSlider(left, 119)).active = canEdit()
+                field("distance", left + 102, 108, 96)
+                field("maxHeight", left + 204, 108, 96)
                 playButton = addRenderableWidget(Button.builder(playbackLabel("play")) {
                     control(if (sessionEnded() && !entity.config.media.finished) "restart" else "toggle")
                 }.bounds(left, 143, 96, 20).build())
@@ -135,9 +137,9 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
     override fun tick() {
         val slider = timeline ?: return
         val media = entity.config.media
-        val sourceMatches = sourceType == media.sourceType && values.getValue("url").trim() == media.sourceUrl
-        val canControl = canEdit() && !entity.isRemoved && entity.screenUuid == screenUuid &&
-            !entity.config.mirror && sourceMatches && media.sourceType.isVideo
+        val matchesVideo = media.sourceType.isVideo && sourceType == media.sourceType &&
+            values.getValue("url").trim() == media.sourceUrl
+        val canControl = canEdit() && !entity.isRemoved && entity.screenUuid == screenUuid && matchesVideo
         val ended = sessionEnded()
         playButton?.active = canControl
         restartButton?.active = canControl
@@ -150,7 +152,7 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
         loopButton?.message = playbackLabel(if (media.loop) "loop.on" else "loop.off")
         val durationMillis = media.durationMillis.takeIf { it > 0L } ?: session()?.playbackDurationMillis ?: 0L
         slider.active = canControl && durationMillis > 0L
-        if (!sourceMatches || entity.config.mirror || !media.sourceType.isVideo) {
+        if (!matchesVideo) {
             slider.refresh(0.0, 0.0)
             return
         }
@@ -159,6 +161,19 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
         val progress = if (ended && duration > 0.0) duration else media.playbackPositionAt(now)
         val shownPosition = if (duration > 0.0 && media.durationMillis == 0L && !ended && media.loop) progress % duration else progress
         slider.refresh(shownPosition, duration)
+    }
+
+    private inner class VolumeSlider(x: Int, y: Int) :
+        AbstractSliderButton(x, y, 96, 18, Component.empty(), volume.toDouble() / MediaConfig.MAX_VOLUME) {
+        init { updateMessage() }
+
+        override fun applyValue() {
+            volume = (value * MediaConfig.MAX_VOLUME * 100).roundToInt() / 100f
+        }
+
+        override fun updateMessage() {
+            message = Component.translatable("options.percent_value", label("volume"), (volume * 100).roundToInt())
+        }
     }
 
     private inner class TimelineSlider(x: Int, y: Int) : AbstractSliderButton(x, y, 300, 20, Component.empty(), 0.0) {
@@ -233,7 +248,7 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
             val binding = values.getValue("camera").trim()
             val media = playback.copy(
                 sourceType = sourceType, sourceUrl = if (sourceType == MediaSourceType.CAMERA) "" else values.getValue("url").trim(),
-                audioEnabled = audioEnabled, volume = f("volume"), attenuation = attenuation,
+                audioEnabled = audioEnabled, volume = volume, attenuation = attenuation,
                 audibleDistance = f("distance"), maxVideoHeight = i("maxHeight"), fit = fit,
             )
             val config = ScreenConfig(

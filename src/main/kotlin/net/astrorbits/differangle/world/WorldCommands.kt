@@ -452,7 +452,7 @@ object WorldCommands {
                     }
                     val config = screen.config
                     val media = config.media
-                    if (config.mirror || !media.sourceType.isVideo) return 0
+                    if (!media.sourceType.isVideo) return 0
                     val now = source.level.gameTime
                     val next = when (raw[5]) {
                         "toggle" -> media.togglePlayback(now)
@@ -492,7 +492,7 @@ object WorldCommands {
                     }
                     val config = screen.config
                     val media = config.media
-                    if (config.mirror || !media.sourceType.isVideo) {
+                    if (!media.sourceType.isVideo) {
                         player.sendOverlayMessage(Component.translatable("differangle.screen.remote.no_video"))
                         return 0
                     }

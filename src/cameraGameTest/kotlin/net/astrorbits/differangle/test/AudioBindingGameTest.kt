@@ -1,6 +1,8 @@
 package net.astrorbits.differangle.test
 
 import net.astrorbits.differangle.client.media.SpatialAudioOutput
+import net.astrorbits.differangle.client.world.ScreenEditor
+import org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_1
 import org.lwjgl.openal.AL10.*
 import org.lwjgl.openal.AL11.AL_SAMPLE_OFFSET
 import net.astrorbits.differangle.media.*
@@ -8,10 +10,12 @@ import net.astrorbits.differangle.world.*
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.fabricmc.fabric.api.event.player.UseItemCallback
+import net.minecraft.client.gui.components.AbstractSliderButton
 import net.minecraft.client.renderer.item.ItemStackRenderState
 import net.minecraft.core.BlockPos
 import net.minecraft.core.component.DataComponents
 import net.minecraft.nbt.CompoundTag
+import net.minecraft.network.chat.Component
 import net.minecraft.util.ProblemReporter
 import net.minecraft.util.RandomSource
 import net.minecraft.world.InteractionHand
@@ -102,10 +106,6 @@ class AudioBindingGameTest : FabricClientGameTest {
             aim(0.5)
             use()
 
-            world.server.runCommand("differangle screen audio 0 -59 3 true 3 none 32")
-            context.waitFor({ client ->
-                (client.level?.getBlockEntity(screenPos) as? ScreenBlockEntity)?.config?.media?.volume == 3f
-            }, 100)
             world.server.runOnServer<RuntimeException> { server ->
                 val player = server.playerList.players.single()
                 val level = server.overworld()
@@ -115,7 +115,6 @@ class AudioBindingGameTest : FabricClientGameTest {
                 val restored = ScreenBlockEntity(screen.blockPos, screen.blockState)
                 check(TypedEntityData.of(WorldResources.screenType, screen.saveWithoutMetadata(level.registryAccess())).loadInto(restored, level.registryAccess()))
                 check(restored.speakers == bindings)
-                check(restored.config.media.volume == 3f)
                 val legacy = CompoundTag()
                 bindings.take(2).forEachIndexed { index, binding ->
                     legacy.putString("speaker_${index}_uuid", binding.uuid.toString())
@@ -157,8 +156,66 @@ class AudioBindingGameTest : FabricClientGameTest {
                 check(screen.speakers.map { it.channel } == SpeakerChannel.entries)
                 println("AUDIO BINDING PASS: mouse controls, three models, three speakers, persistence, legacy data and clear")
             }
+
+            world.server.runCommand("item replace entity @a weapon.mainhand with minecraft:air")
+            context.waitTicks(5)
+            verifyVolumeSlider(context, screenPos)
+            world.server.runOnServer<RuntimeException> { server ->
+                val level = server.overworld()
+                val screen = level.getBlockEntity(screenPos) as ScreenBlockEntity
+                val restored = ScreenBlockEntity(screen.blockPos, screen.blockState)
+                val saved = screen.saveWithoutMetadata(level.registryAccess())
+                restored.loadCustomOnly(TagValueInput.create(ProblemReporter.DISCARDING, level.registryAccess(), saved))
+                check(restored.config.media.volume == 4f)
+            }
+            println("VOLUME SLIDER PASS: default 100%, drag from 0% to 400%, save and reopen")
         }
     }
+
+    private fun verifyVolumeSlider(context: ClientGameTestContext, screenPos: BlockPos) {
+        fun openMediaSettings() {
+            context.input.pressKey { it.keyUse }
+            context.waitForScreen(ScreenEditor::class.java)
+            context.clickScreenButton(Component.translatable("differangle.screen.editor.page.media").string)
+        }
+        fun checkPercent(percent: Int) {
+            context.runOnClient<RuntimeException> { client ->
+                val slider = client.gui.screen()!!.children().filterIsInstance<AbstractSliderButton>().minBy { it.width }
+                check(slider.message == Component.translatable("options.percent_value", ScreenEditor.label("volume"), percent))
+            }
+        }
+        fun pointAtEnd(maximum: Boolean) {
+            val cursor = context.computeOnClient<Pair<Double, Double>, RuntimeException> { client ->
+                val editor = client.gui.screen()!!
+                val slider = editor.children().filterIsInstance<AbstractSliderButton>().minBy { it.width }
+                val x = slider.x + if (maximum) slider.width - 2 else 2
+                val y = slider.y + slider.height / 2.0
+                x.toDouble() * client.window.screenWidth / editor.width to y * client.window.screenHeight / editor.height
+            }
+            context.input.setCursorPos(cursor.first, cursor.second)
+        }
+
+        openMediaSettings()
+        checkPercent(100)
+        context.takeScreenshot("volume-slider-default")
+        pointAtEnd(maximum = false)
+        context.input.holdMouse(GLFW_MOUSE_BUTTON_1)
+        context.waitTick()
+        checkPercent(0)
+        pointAtEnd(maximum = true)
+        context.waitTick()
+        context.input.releaseMouse(GLFW_MOUSE_BUTTON_1)
+        checkPercent(400)
+        context.takeScreenshot("volume-slider-maximum")
+        context.clickScreenButton(Component.translatable("differangle.screen.editor.apply").string)
+        context.waitFor({ client ->
+            (client.level?.getBlockEntity(screenPos) as? ScreenBlockEntity)?.config?.media?.volume == 4f
+        }, 100)
+        openMediaSettings()
+        checkPercent(400)
+        context.runOnClient<RuntimeException> { it.gui.setScreen(null) }
+    }
+
     private fun verifyNativeAudio() {
         val spatial = SpatialAudioOutput(2)
         val output = spatial.engine
@@ -194,11 +251,11 @@ class AudioBindingGameTest : FabricClientGameTest {
                 check(alGetSourcef(it, AL_REFERENCE_DISTANCE) == 0f)
                 check(alGetSourcef(it, AL_GAIN) == 0.8f)
             }
-            val amplified = request.copy(config = request.config.copy(volume = 3f))
+            val amplified = request.copy(config = request.config.copy(volume = 4f))
             spatial.update(amplified)
-            check(sources.all { alGetSourcef(it, AL_GAIN) == 3f && alGetSourcef(it, AL_MAX_GAIN) == 3f })
+            check(sources.all { alGetSourcef(it, AL_GAIN) == 4f && alGetSourcef(it, AL_MAX_GAIN) == 4f })
             spatial.update(amplified, categoryGain = 0.5f)
-            check(sources.all { alGetSourcef(it, AL_GAIN) == 1.5f })
+            check(sources.all { alGetSourcef(it, AL_GAIN) == 2f })
             spatial.update(amplified.copy(config = amplified.config.copy(volume = 0f)))
             check(sources.all { alGetSourcef(it, AL_GAIN) == 0f })
             spatial.update(request)
@@ -242,6 +299,6 @@ class AudioBindingGameTest : FabricClientGameTest {
         output.release() // Closing and a late game-thread update are safe after decoder teardown.
         spatial.update(request)
         check(alGetError() == AL_NO_ERROR)
-        println("NATIVE AUDIO PASS: gain 0 to 3, left/right PCM separation, all-channel mix, live rebinding and release")
+        println("NATIVE AUDIO PASS: gain 0 to 4, left/right PCM separation, all-channel mix, live rebinding and release")
     }
 }

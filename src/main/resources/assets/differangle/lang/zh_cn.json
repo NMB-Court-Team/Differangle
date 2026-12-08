@@ -71,7 +71,7 @@
   "differangle.screen.editor.field.pitch": "局部 X 旋转（度）",
   "differangle.screen.editor.field.roll": "局部 Z 旋转（度）",
   "differangle.screen.editor.field.url": "媒体 URL",
-  "differangle.screen.editor.field.volume": "音量（0–3）",
+  "differangle.screen.editor.field.volume": "音量",
   "differangle.screen.editor.field.distance": "最远听觉距离",
   "differangle.screen.editor.field.maxHeight": "B站最大画质高度",
   "differangle.screen.editor.media.source": "来源：%s",

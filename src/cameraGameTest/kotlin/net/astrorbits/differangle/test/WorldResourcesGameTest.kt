@@ -187,6 +187,7 @@ class WorldResourcesGameTest : FabricClientGameTest {
                     (client.level?.getBlockEntity(screenPos) as? ScreenBlockEntity)?.config?.media
                 try {
                     world.server.runCommand("tp @a 0.85 -60 -8 0 0")
+                    world.server.runCommand("differangle screen mirror 0 -59 4 true")
                     world.server.runCommand("differangle screen source 0 -59 4 video http://127.0.0.1/remote-test.mp4")
                     world.server.runCommand("differangle screen playback 0 -59 4 true true 7")
                     context.waitFor({ (localMedia(it)?.positionSeconds ?: 0.0) >= 7.0 }, 100)
@@ -207,10 +208,12 @@ class WorldResourcesGameTest : FabricClientGameTest {
                     context.input.pressKey(GLFW.GLFW_KEY_P)
                     context.waitFor({ localMedia(it)?.playing == true }, 100)
                     world.server.runOnServer<RuntimeException> { server ->
-                        val media = CameraController.screen(server.overworld(), screenPos).config.media
+                        val config = CameraController.screen(server.overworld(), screenPos).config
+                        check(config.mirror)
+                        val media = config.media
                         check(media.playing && media.loop && media.positionSeconds == paused) { "Resume changed the paused position or loop setting." }
                     }
-                    println("REMOTE PLAYBACK PASS: mouse pause and rebound resume preserved position")
+                    println("MIRRORED REMOTE PLAYBACK PASS: mouse pause and rebound resume preserved position")
 
                     context.waitFor({ localMedia(it)?.durationMillis == 10_000L }, 100)
                     context.waitFor({ DifferangleClient.runtime.statistics.screenDraws > 0 }, 100)
@@ -221,7 +224,8 @@ class WorldResourcesGameTest : FabricClientGameTest {
                     context.waitFor({ localMedia(it)?.playing == false }, 100)
                     val cursor = context.computeOnClient<Pair<Double, Double>, RuntimeException> { client ->
                         val editor = client.gui.screen()!!
-                        val slider = editor.children().filterIsInstance<AbstractSliderButton>().single()
+                        val slider = editor.children().filterIsInstance<AbstractSliderButton>().maxBy { it.width }
+                        check(slider.active && slider.message.string.endsWith(" / 0:10")) { "Mirrored video timeline did not show its duration." }
                         val window = client.window
                         (slider.x + slider.width / 2.0) * window.screenWidth / editor.width to
                             (slider.y + slider.height / 2.0) * window.screenHeight / editor.height
@@ -230,7 +234,7 @@ class WorldResourcesGameTest : FabricClientGameTest {
                     context.input.pressMouse(GLFW.GLFW_MOUSE_BUTTON_1)
                     context.waitFor({ kotlin.math.abs((localMedia(it)?.positionSeconds ?: 0.0) - 5.0) < 0.1 }, 100)
                     context.waitTick()
-                    context.takeScreenshot("screen-media-playback")
+                    context.takeScreenshot("screen-mirrored-media-playback")
                     world.server.runCommand("differangle screen playback 0 -59 4 true false 9.8")
                     context.waitFor({ localMedia(it)?.finished == true }, 100)
                     context.waitFor({ DifferangleClient.runtime.statistics.screenDraws == 0 }, 100)
@@ -239,7 +243,7 @@ class WorldResourcesGameTest : FabricClientGameTest {
                     context.clickScreenButton(Component.translatable("differangle.screen.editor.playback.replay").string)
                     context.waitFor({ localMedia(it)?.let { media -> media.playing && media.positionSeconds == 0.0 } == true }, 100)
                     context.runOnClient<RuntimeException> { it.gui.setScreen(null) }
-                    println("MEDIA CONTROLS PASS: pause, seek, end without a retained frame, and replay")
+                    println("MIRRORED MEDIA CONTROLS PASS: duration, pause, seek, end and replay")
 
                     context.waitFor({ DifferangleClient.runtime.statistics.screenDraws > 0 }, 100)
                     context.runOnClient<RuntimeException> { it.gui.hud.chat.clearMessages(false) }
