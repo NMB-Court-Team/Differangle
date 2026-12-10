@@ -18,7 +18,7 @@ Texture 为每台摄像机保留颜色和深度缓存，多个屏幕可以共享
 
 ## 构建与测试
 
-设置 `JAVA_HOME` 指向 JDK 25。将 `watermedia-3.0.5.jar` 放入 `run/mods`，或在相邻 `watermedia` 仓库生成 `../watermedia/build/libs/watermedia-3.0.5.jar`。也可以用 `-PwaterMediaJar=<路径>` 指定同版本 JAR。Binaries 3.0.4 优先使用 `run/mods` 中的 JAR，缺少时从 Modrinth 下载。
+设置 `JAVA_HOME` 指向 JDK 25。将 `watermedia-3.0.5.jar` 放入根目录 `libs/`。也可以用 `-PwaterMediaJar=<路径>` 指定同版本 JAR。Binaries 3.0.4 优先使用 `libs/` 中的 JAR，缺少时从 Modrinth 下载。`libs/` 里的 JAR 不提交。
 
 ```powershell
 .\gradlew.bat build

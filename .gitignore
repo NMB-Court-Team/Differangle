@@ -23,3 +23,6 @@ run
 /.gradle-verify/
 /AGENTS.md
 .tmp/
+
+# Local dependency jars (WaterMedia)
+/libs/*.jar

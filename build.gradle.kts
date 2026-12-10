@@ -73,18 +73,15 @@ dependencies {
 
     implementation("net.fabricmc.fabric-api:fabric-api:${project.property("fabric_version")}")
 
-    // Keep WaterMedia and its native bundle on the client classpath only.
-    val installedWaterMedia = file("run/mods/watermedia-3.0.5.jar")
+    // Keep WaterMedia and its native bundle on the client classpath only; they are not bundled.
     val waterMediaJar = providers.gradleProperty("waterMediaJar")
         .map { file(it) }
-        .orElse(provider {
-            installedWaterMedia.takeIf { it.isFile } ?: file("../watermedia/build/libs/watermedia-3.0.5.jar")
-        })
+        .orElse(file("libs/watermedia-3.0.5.jar"))
         .map {
-            require(it.isFile) { "WaterMedia 3.0.5 JAR not found at $it. Set -PwaterMediaJar to its path." }
+            require(it.isFile) { "WaterMedia 3.0.5 jar not found at $it. Put it in libs/ or pass -PwaterMediaJar." }
             it
         }
-    val waterMediaBinaries = file("run/mods/watermedia_binaries-3.0.4.jar")
+    val waterMediaBinaries = file("libs/watermedia_binaries-3.0.4.jar")
     "clientImplementation"(files(waterMediaJar))
     "clientRuntimeOnly"(if (waterMediaBinaries.isFile) files(waterMediaBinaries) else "maven.modrinth:4997XcoK:1SMre5UN")
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.1")
