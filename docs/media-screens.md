@@ -79,7 +79,7 @@ ScreenBlockEntity / ScreenConfig（服务端持久化并同步）
 
 ## WaterMedia 依赖与 Bilibili 解析
 
-客户端播放视频需要安装 WaterMedia 3.0.5 和 [WaterMedia Binaries 3.0.4](https://modrinth.com/mod/watermedia-binaries/version/1SMre5UN)。缺少 WaterMedia 时客户端仍可启动，图片屏幕正常，视频和 Bilibili 屏幕保持空白，启动日志记录一条警告。专用服务端不需要安装这两个模组。Binaries 按当前系统提取并校验 FFmpeg 原生库，支持以下平台。
+客户端播放视频需要安装 WaterMedia 3.0.6 和 [WaterMedia Binaries 3.0.4](https://modrinth.com/mod/watermedia-binaries/version/1SMre5UN)。缺少 WaterMedia 时客户端仍可启动，图片屏幕正常，视频和 Bilibili 屏幕保持空白，启动日志记录一条警告。专用服务端不需要安装这两个模组。Binaries 按当前系统提取并校验 FFmpeg 原生库，支持以下平台。
 
 - Windows x86-64；
 - Linux x86-64、ARM64；

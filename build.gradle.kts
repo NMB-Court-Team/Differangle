@@ -28,7 +28,7 @@ loom {
 
     if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
         runs.named("client") {
-            // WaterMedia 3.0.5 replaces DLLs that other clients may have loaded from the system temp directory.
+            // WaterMedia replaces DLLs that other clients may have loaded from the system temp directory.
             systemProperties.put("java.io.tmpdir", file("run").absolutePath)
         }
     }
@@ -76,9 +76,9 @@ dependencies {
     // Keep WaterMedia and its native bundle on the client classpath only; they are not bundled.
     val waterMediaJar = providers.gradleProperty("waterMediaJar")
         .map { file(it) }
-        .orElse(file("libs/watermedia-3.0.5.jar"))
+        .orElse(file("libs/watermedia-3.0.6.jar"))
         .map {
-            require(it.isFile) { "WaterMedia 3.0.5 jar not found at $it. Put it in libs/ or pass -PwaterMediaJar." }
+            require(it.isFile) { "WaterMedia 3.0.6 jar not found at $it. Put it in libs/ or pass -PwaterMediaJar." }
             it
         }
     val waterMediaBinaries = file("libs/watermedia_binaries-3.0.4.jar")

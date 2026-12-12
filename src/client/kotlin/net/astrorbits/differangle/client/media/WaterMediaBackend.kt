@@ -5,6 +5,7 @@ import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.textures.GpuTextureView
 import net.astrorbits.differangle.camera.Resolution
 import net.astrorbits.differangle.media.MediaBackend
+import net.astrorbits.differangle.media.MediaConfig
 import net.astrorbits.differangle.media.MediaNetworkPolicy
 import net.astrorbits.differangle.media.MediaRequest
 import net.astrorbits.differangle.media.MediaSession
@@ -25,6 +26,7 @@ import org.watermedia.api.util.MediaQuality
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.net.InetAddress
+import java.util.ArrayDeque
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
@@ -84,10 +86,19 @@ private class WaterMediaSession(
     private var recoveryCount = 0
     private var pendingSeek = false
     private var seekTokens = IntArray(0)
+    /** 服务端时间轴的每一次变化和它到本机时的游戏刻，用来回答「延后量之前那一刻，时间轴在哪」。 */
+    private val timeline = ArrayDeque<TimelineMoment>()
+    /** 这块画面比服务端时间轴晚多少毫秒，每次请求变化和每个客户端刻重新问一次。 */
+    private var timelineDelay = 0L
+    private var effectiveMoment: TimelineMoment? = null
+    private var effectivePlaying = false
+    @Volatile private var effectiveConfig: MediaConfig = initialRequest.config
+    /** 延后的时间轴走到了「已经结束」。没有延后时和配置里的 finished 同时成立。 */
+    @Volatile private var endedByTimeline = false
     private var localEnded = false
     private var resolvedDurationMillis = 0L
     override val playbackDurationMillis get() = config.durationMillis.takeIf { it > 0L } ?: resolvedDurationMillis
-    override val playbackEnded get() = config.finished || localEnded
+    override val playbackEnded get() = endedByTimeline || localEnded
     @Volatile private var lastCapturedFrameNanos = 0L
     @Volatile private var frameCallbackFailureLogged = false
     @Volatile private var closed = false
@@ -103,26 +114,26 @@ private class WaterMediaSession(
         val timelineChanged = old.positionSeconds != next.positionSeconds ||
             old.positionGameTime != next.positionGameTime
         if (old.sourceType != next.sourceType || old.sourceUrl != next.sourceUrl ||
-            old.audioEnabled != next.audioEnabled || old.finished != next.finished ||
-            localEnded && (timelineChanged || old.playing != next.playing)) return false
+            old.audioEnabled != next.audioEnabled) return false
 
         this.request = request
-        val active = player ?: return true
-        if (old.maxVideoHeight != next.maxVideoHeight) active.quality(MediaQuality.of(next.maxVideoHeight))
-        if (old.loop != next.loop) active.repeat(next.loop)
-        updateAudio()
-
-        val target = synchronizedPositionMillis(active)
-        val actual = active.time()
-        if (old.playing != next.playing) {
-            if (next.playing) {
-                pendingSeek = actual < 0L || abs(actual - target) > CONTROL_SEEK_DRIFT_MILLIS
-                active.pause(false)
-            } else {
-                active.pause(true)
-                pendingSeek = actual < 0L || abs(actual - target) > MAXIMUM_PAUSED_DRIFT_MILLIS
-            }
-        } else if (timelineChanged) pendingSeek = true
+        timelineDelay = DifferangleClientPlayback.delayMillis(request)
+        // finished 是由 playing、位置和时长算出来的，只改时长也会让它翻转，所以它翻了也要落一条
+        if (old.playing != next.playing || timelineChanged || old.loop != next.loop || old.finished != next.finished) {
+            record(currentGameTime(next), next, timelineChanged || old.loop != next.loop)
+        }
+        val active = player
+        if (localEnded) {
+            // 已经放完的会话，等延后的时间轴确实又开始播了才重开
+            val wasPlaying = effectivePlaying
+            applyTimeline(active, next)
+            return !(effectivePlaying && !wasPlaying)
+        }
+        if (active != null) {
+            if (old.maxVideoHeight != next.maxVideoHeight) active.quality(MediaQuality.of(next.maxVideoHeight))
+            updateAudio()
+        }
+        applyTimeline(active, next)
         return true
     }
 
@@ -156,6 +167,9 @@ private class WaterMediaSession(
         if (active.error()) fail(IllegalStateException("WaterMedia playback failed"))
         updateSourceResolution(active)
         if (!active.live() && active.duration() > 0L) resolvedDurationMillis = active.duration()
+        timelineDelay = DifferangleClientPlayback.delayMillis(request)
+        applyTimeline(active, config)
+        if (playbackEnded) return
         if (finishIfEnded(active)) return
         updateAudio()
         applyPendingSeek(active)
@@ -175,7 +189,7 @@ private class WaterMediaSession(
     }
 
     private fun finishIfEnded(active: MediaPlayer): Boolean {
-        if (!config.playing || config.loop || !active.ended() || pendingSeek) return false
+        if (!effectivePlaying || effectiveConfig.loop || !active.ended() || pendingSeek) return false
         if (resolvedDurationMillis == 0L) resolvedDurationMillis = active.time().coerceAtLeast(0L)
         localEnded = true
         try {
@@ -220,13 +234,23 @@ private class WaterMediaSession(
                 return
             }
             player = created
+            val engine = audioOutput?.engine
+            if (engine != null) {
+                // 归一化器跟着这个播放器走：重采样的余量要跨块接着用，换了播放器就从头开始。
+                val normalizer = PcmNormalizer()
+                engine.pcmTap { pcm, channels, sampleRate, type, position ->
+                    // 取不到排队时长时按 0 上报，不为这一个数丢掉整块音频
+                    val queued = runCatching { engine.pendingMillis() }.getOrDefault(0L)
+                    MusicTap.dispatch(request, normalizer, pcm, channels, sampleRate, type, queued, position)
+                }
+            }
             val limit = videoDimensionLimit()
             created.scale(limit, limit)
             sourceResolution = null
             created.quality(MediaQuality.of(config.maxVideoHeight))
             created.repeat(config.loop)
             updateAudio()
-            if (config.playing) created.start() else created.startPaused()
+            if (effectivePlaying) created.start() else created.startPaused()
             pendingSeek = config.positionSeconds > 0.0 || config.playing
         } catch (cause: Throwable) {
             if (created != null) {
@@ -290,7 +314,7 @@ private class WaterMediaSession(
     private fun updateAudio() {
         val output = audioOutput ?: return
         val categoryGain = Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.RECORDS)
-        output.update(request, categoryGain)
+        output.update(request, DifferangleClientPlayback.adjustGain(request, categoryGain))
     }
 
     private fun synchronizePlayback(active: MediaPlayer) {
@@ -299,7 +323,7 @@ private class WaterMediaSession(
         // periodic seeks. With split Bilibili DASH streams those seeks can starve the video queue while
         // the audio/master clock keeps advancing. Playing sessions therefore free-run after their initial
         // authoritative seek; the server establishes a new anchor for explicit playback changes.
-        if (config.playing || !active.canSeek() || active.loading() || active.buffering()) return
+        if (effectivePlaying || !active.canSeek() || active.loading() || active.buffering()) return
         val actual = active.time()
         if (actual < 0L) return
         val target = synchronizedPositionMillis(active)
@@ -308,7 +332,7 @@ private class WaterMediaSession(
 
     private fun monitorVideoFrames(active: MediaPlayer) {
         val now = System.nanoTime()
-        if (!config.playing || active.paused() || active.loading() || active.buffering() || active.error()) {
+        if (!effectivePlaying || active.paused() || active.loading() || active.buffering() || active.error()) {
             observedPlayerTime = active.time()
             observedPlayerTimeNanos = now
             return
@@ -365,12 +389,70 @@ private class WaterMediaSession(
         }
     }
 
-    private fun synchronizedPositionMillis(active: MediaPlayer): Long {
-        val gameTime = Minecraft.getInstance().level?.gameTime ?: config.positionGameTime
-        var target = (config.positionAt(gameTime) * 1000.0).roundToLong().coerceAtLeast(0L)
-        val duration = active.duration()
-        if (duration > 0L) target = if (config.loop) Math.floorMod(target, duration) else target.coerceAtMost(duration)
-        return DifferangleClientPlayback.adjustMillis(request, target)
+    /** 延后的时间轴此刻该在的位置，再过一遍外部登记的进度调整。 */
+    private fun synchronizedPositionMillis(active: MediaPlayer?): Long =
+        DifferangleClientPlayback.adjustMillis(request, timelineState(config, active?.duration() ?: 0L).targetMillis)
+
+    private fun currentGameTime(fallback: MediaConfig): Long =
+        Minecraft.getInstance().level?.gameTime ?: fallback.positionGameTime
+
+    private fun record(gameTime: Long, next: MediaConfig, seeks: Boolean) {
+        timeline.addLast(TimelineMoment(gameTime, next, seeks))
+        dropPassedMoments(gameTime)
+    }
+
+    /** 时间轴已经走过的那一段只留最后一条，它是回答「之前在哪」时唯一用得上的。 */
+    private fun dropPassedMoments(gameTime: Long) {
+        val passed = gameTime - timelineDelay / MILLIS_PER_TICK
+        while (timeline.size > 1 && timeline.elementAt(1).gameTime <= passed) timeline.removeFirst()
+    }
+
+    /**
+     * 延后的时间轴此刻的状态：延后量之前那一刻的配置，和按它算出的目标位置。
+     *
+     * 最新的一条变化到得还不到一个延后量时，时间轴没走到它，它之前的状态这里不知道。位置从 0 起步的一条当作
+     * 还没开始，停在开头等时间轴走到；从别处起步的照常从那里播。
+     */
+    private fun timelineState(fallback: MediaConfig, duration: Long): TimelineState {
+        val gameTime = currentGameTime(fallback)
+        dropPassedMoments(gameTime)
+        val delayedGameTime = gameTime - timelineDelay / MILLIS_PER_TICK
+        val moment = timeline.lastOrNull { it.gameTime <= delayedGameTime } ?: timeline.first()
+        val state = moment.config
+        val notReached = moment.gameTime > delayedGameTime && state.positionGameTime >= moment.gameTime - 1
+        val playing = state.playing && (!notReached || state.positionSeconds > 0.0)
+        var target = (state.positionAt(delayedGameTime) * 1000.0).roundToLong().coerceAtLeast(0L)
+        if (duration > 0L) target = if (state.loop) Math.floorMod(target, duration) else target.coerceAtMost(duration)
+        return TimelineState(state, playing, moment, target)
+    }
+
+    /**
+     * 把播放状态对到延后的时间轴上：该不该播、目标位置在哪。每次请求变化后和每个客户端刻各做一次。
+     *
+     * 服务端的每一次变化都等延后量过去才在这里生效，所以开始、暂停和结束都晚一个延后量，这之前画面照常往前走。
+     */
+    private fun applyTimeline(active: MediaPlayer?, fallback: MediaConfig) {
+        val state = timelineState(fallback, active?.duration() ?: 0L)
+        val target = DifferangleClientPlayback.adjustMillis(request, state.targetMillis)
+        val actual = active?.time() ?: -1L
+        val moment = state.moment
+        if (state.playing != effectivePlaying) {
+            if (state.playing) {
+                pendingSeek = actual < 0L || abs(actual - target) > CONTROL_SEEK_DRIFT_MILLIS
+                active?.pause(false)
+            } else {
+                active?.pause(true)
+                pendingSeek = actual < 0L || abs(actual - target) > MAXIMUM_PAUSED_DRIFT_MILLIS
+            }
+        } else if (moment !== effectiveMoment && state.playing && moment.seeks) {
+            // 一直在播，但换到了另一段时间轴（中途定位过）：跟到新的位置
+            pendingSeek = true
+        }
+        if (moment !== effectiveMoment && state.config.loop != effectiveConfig.loop) active?.repeat(state.config.loop)
+        effectiveMoment = moment
+        effectivePlaying = state.playing
+        effectiveConfig = state.config
+        endedByTimeline = state.config.finished
     }
 
     private fun pollExternalSeek() {
@@ -468,5 +550,26 @@ private class WaterMediaSession(
         private const val STALL_OBSERVATION_INTERVAL_NANOS = 1_000_000_000L
         private const val VIDEO_STALL_TIMEOUT_NANOS = 5_000_000_000L
         private const val PLAYER_STARTUP_GRACE_NANOS = 15_000_000_000L
+        private const val MILLIS_PER_TICK = 50L
+    }
+
+    init {
+        record(currentGameTime(initialRequest.config), initialRequest.config, seeks = false)
+        applyTimeline(null, initialRequest.config)
     }
 }
+
+/** 服务端时间轴的一次变化。[seeks] 表示它相对上一条换了位置或循环方式，时间轴走到它时画面要跟着定位。 */
+private class TimelineMoment(val gameTime: Long, val config: MediaConfig, val seeks: Boolean)
+
+/**
+ * 延后的时间轴此刻的状态。
+ *
+ * @property targetMillis 按它算出的目标位置，毫秒，已经按循环方式和时长夹过，还没经过外部登记的进度调整
+ */
+private class TimelineState(
+    val config: MediaConfig,
+    val playing: Boolean,
+    val moment: TimelineMoment,
+    val targetMillis: Long,
+)

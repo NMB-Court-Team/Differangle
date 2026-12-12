@@ -41,6 +41,22 @@ object WorldClient {
     private val durationReports = mutableMapOf<UUID, Long>()
     var blocks = listOf<ScreenBlockEntity>(); private set
     var debugCameras = listOf<CameraEntity>(); private set
+
+    /**
+     * 这块画面此刻绑定的音箱，和交给媒体会话的那份一致：音箱方块已经不在的那一只标成不可用。
+     * 这块位置上没有已加载的画面时返回空列表。
+     */
+    fun boundSpeakers(x: Int, y: Int, z: Int): List<AudioEmitter> {
+        val level = world
+        val screen = ScreenBlockEntity.clientLoaded.firstOrNull {
+            it.level === level && !it.isRemoved && it.blockPos.x == x && it.blockPos.y == y && it.blockPos.z == z
+        } ?: return emptyList()
+        return screen.speakers.map { binding ->
+            val speaker = level?.getBlockEntity(binding.pos) as? SpeakerBlockEntity
+            AudioEmitter(binding.pos.x + 0.5, binding.pos.y + 0.5, binding.pos.z + 0.5,
+                speaker?.speakerUuid == binding.uuid, binding.channel)
+        }
+    }
     fun initialize() {
         ClientPreAttackCallback.EVENT.register { _, player, clicks ->
             if (player.isSpectator || player.mainHandItem.item !== WorldResources.bindingTool ||
