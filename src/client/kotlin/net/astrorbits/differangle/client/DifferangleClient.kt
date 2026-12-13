@@ -16,6 +16,7 @@ class DifferangleClient : ClientModInitializer {
         CameraPipelines.initialize()
         net.astrorbits.differangle.client.render.EmbeddedNativePipelines.initialize()
         CameraCommands.register(runtime)
+        net.astrorbits.differangle.client.media.LiveClient.initialize()
         net.astrorbits.differangle.client.world.WorldClient.initialize()
         ClientTickEvents.END_CLIENT_TICK.register { runtime.tick(it); CameraCommands.syncCompletion(it) }
         LevelRenderEvents.AFTER_SOLID_FEATURES.register { runtime.render(it) }

@@ -92,11 +92,34 @@ tasks.test {
     useJUnitPlatform()
 }
 
+val studio = sourceSets.create("studio") {
+    compileClasspath += sourceSets.main.get().output + sourceSets["client"].output + sourceSets["client"].compileClasspath
+    runtimeClasspath += sourceSets.main.get().output + sourceSets["client"].output + sourceSets["client"].runtimeClasspath
+}
+val studioJar = tasks.register<Jar>("studioJar") {
+    archiveBaseName.set("Differangle-Studio")
+    from(studio.output)
+}
+tasks.assemble { dependsOn(studioJar) }
+if (providers.gradleProperty("studio").isPresent && !providers.gradleProperty("studioTest").isPresent) {
+    loom.mods.register("differangle_studio") { sourceSet(studio) }
+    loom.runs.named("client") { source(studio) }
+}
+
 // Isolated GPU integration test mod; never packaged in the production jar.
 if (providers.gradleProperty("cameraGameTest").isPresent) {
+    val studioTest = providers.gradleProperty("studioTest").isPresent
     val cameraTest = sourceSets.create("cameraGameTest") {
         compileClasspath += sourceSets.main.get().output + sourceSets["client"].output + sourceSets["client"].compileClasspath
         runtimeClasspath += sourceSets.main.get().output + sourceSets["client"].output + sourceSets["client"].runtimeClasspath
+        if (studioTest) {
+            compileClasspath += studio.output
+            runtimeClasspath += studio.output
+        }
+    }
+    if (studioTest) {
+        kotlin.sourceSets.named("cameraGameTest") { kotlin.srcDir("src/studioTest/kotlin") }
+        loom.mods.register("differangle_studio") { sourceSet(studio) }
     }
     loom.mods.register("differangle_test") { sourceSet(cameraTest) }
     val cameraShaderTest = providers.gradleProperty("cameraShaderTest").isPresent
@@ -106,9 +129,10 @@ if (providers.gradleProperty("cameraGameTest").isPresent) {
         inputs.property("cameraShaderTest", cameraShaderTest)
         inputs.property("cameraMirrorTest", cameraMirrorTest)
         inputs.property("audioBindingTest", audioBindingTest)
-        if (cameraShaderTest || cameraMirrorTest || audioBindingTest) filesMatching("fabric.mod.json") {
+        inputs.property("studioTest", studioTest)
+        if (cameraShaderTest || cameraMirrorTest || audioBindingTest || studioTest) filesMatching("fabric.mod.json") {
             filter { line -> if (line.contains("\"fabric-client-gametest\":"))
-                "    \"fabric-client-gametest\": [\"net.astrorbits.differangle.test.${if (audioBindingTest) "AudioBindingGameTest" else if (cameraMirrorTest) "CameraMirrorGameTest" else "CameraShaderGameTest"}\"]" else line }
+                "    \"fabric-client-gametest\": [\"net.astrorbits.differangle.test.${if (studioTest) "StudioGameTest" else if (audioBindingTest) "AudioBindingGameTest" else if (cameraMirrorTest) "CameraMirrorGameTest" else "CameraShaderGameTest"}\"]" else line }
         }
     }
     loom.runs.register("cameraTest") {
@@ -116,6 +140,12 @@ if (providers.gradleProperty("cameraGameTest").isPresent) {
         name = "Differangle Camera Integration Test"
         source(cameraTest)
         runDir("build/camera-gametest")
+        vmArg("-Dfabric.client.gametest")
+        vmArg("-Dfabric.client.gametest.modid=differangle_test")
+    }
+    if (studioTest) loom.runs.named("client") {
+        source(cameraTest)
+        runDir("build/studio-gametest")
         vmArg("-Dfabric.client.gametest")
         vmArg("-Dfabric.client.gametest.modid=differangle_test")
     }

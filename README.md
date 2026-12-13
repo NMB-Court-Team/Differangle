@@ -16,6 +16,8 @@ Texture 为每台摄像机保留颜色和深度缓存，多个屏幕可以共享
 
 网络媒体屏幕现已接入 Bilibili 普通投稿视频 URL、HTTP/HTTPS MP4 URL 和 PNG/JPEG 图片 URL，并提供声音开关、音量与距离衰减配置。视频使用外部依赖 WaterMedia 3 和 WaterMedia Binaries，覆盖 Windows x86-64、Linux x86-64/ARM64、macOS Intel/Apple Silicon；使用方式、依赖与限制见[网络媒体屏幕说明](docs/media-screens.md)。
 
+主播推流、观众端接收和平台适配见[直播方案与 Windows 原型](docs/studio.md)。
+
 ## 构建与测试
 
 设置 `JAVA_HOME` 指向 JDK 25。将 `watermedia-3.0.6.jar` 放入根目录 `libs/`。也可以用 `-PwaterMediaJar=<路径>` 指定同版本 JAR。Binaries 3.0.4 优先使用 `libs/` 中的 JAR，缺少时从 Modrinth 下载。`libs/` 里的 JAR 不提交。
