@@ -20,6 +20,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback
 import net.minecraft.ChatFormatting
 import net.minecraft.commands.CommandSourceStack
 import net.minecraft.commands.Commands
+import net.minecraft.commands.arguments.EntityArgument
 import net.minecraft.core.BlockPos
 import net.minecraft.network.chat.Component
 import net.minecraft.server.permissions.Permissions
@@ -133,8 +134,25 @@ object WorldCommands {
                                     .executes { context -> respond(context) { pose(context, 0, "linear") } }))))))))
         .then(Commands.literal("move").then(id().then(coords { context, ticks, easing -> respond(context) { move(context, ticks, easing) } })))
         .then(Commands.literal("look").then(id().then(angles { context, ticks, easing -> respond(context) { look(context, ticks, easing) } })))
+        .then(Commands.literal("lock").then(id().then(Commands.argument("target", EntityArgument.entity())
+            .executes { lock(it, false) }
+            .then(Commands.literal("pos").executes { lock(it, false) })
+            .then(Commands.literal("eyePos").executes { lock(it, true) }))))
+        .then(Commands.literal("unlock").then(id().executes { context -> respond(context) {
+            cameraLine(CameraController.setLock(context.source.level, StringArgumentType.getString(context, "camera"), null))
+        } }))
         // Kept for existing worlds, scripts and game tests: `camera <sub> <id> ...` in one greedy argument.
         .then(Commands.argument("legacy", StringArgumentType.greedyString()).executes { legacy(it) })
+
+    private fun lock(context: CommandContext<CommandSourceStack>, eyePos: Boolean) = respond(context) {
+        val target = EntityArgument.getEntity(context, "target")
+        cameraLine(CameraController.setLock(context.source.level, StringArgumentType.getString(context, "camera"), target, eyePos))
+    }
+
+    private fun lockStatus(camera: CameraEntity): Component {
+        val lock = camera.targetLock ?: return Component.translatable("$KEY.lock.off")
+        return Component.translatable("$KEY.lock.on", lock.target.toString(), if (lock.eyePos) "eyePos" else "pos")
+    }
 
     /** Header line plus one clickable line per camera. */
     private fun cameraList(context: CommandContext<CommandSourceStack>): Component {
@@ -162,6 +180,7 @@ object WorldCommands {
                 "$KEY.list.body", id, entity.x.coord(), entity.y.coord(), entity.z.coord(),
                 Component.translatable(if (entity.isInvisible) "differangle.flag.no" else "differangle.flag.yes"), entity.fov.coord(), entity.fps,
             ).withStyle(ChatFormatting.GRAY),
+            lockStatus(entity),
         ).withStyle(if (entity.enabled) ChatFormatting.WHITE else ChatFormatting.DARK_GRAY)
     }
 
@@ -187,6 +206,7 @@ object WorldCommands {
             "$KEY.status.body", entity.x.coord(), entity.y.coord(), entity.z.coord(), entity.fov.coord(), entity.fps,
             Component.translatable(if (entity.isInvisible) "differangle.flag.no" else "differangle.flag.yes"),
         ).withStyle(ChatFormatting.GRAY),
+        lockStatus(entity),
     )
 
     private fun teleport(context: CommandContext<CommandSourceStack>): Component {
@@ -297,7 +317,9 @@ object WorldCommands {
 
     /** Keeps every branch honest: failures report the reason instead of the usage banner. */
     private fun respond(context: CommandContext<CommandSourceStack>, body: () -> Component): Int = try {
-        context.source.sendSuccess({ body() }, false)
+        // Silent command sources may skip the feedback supplier entirely.
+        val message = body()
+        context.source.sendSuccess({ message }, false)
         1
     } catch (failure: IllegalArgumentException) {
         context.source.sendFailure(reason(failure.message, "differangle.error.invalid")); 0

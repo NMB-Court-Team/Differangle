@@ -4,6 +4,7 @@ import net.astrorbits.differangle.camera.*
 import net.minecraft.core.BlockPos
 import net.minecraft.network.chat.Component
 import net.minecraft.server.level.ServerLevel
+import net.minecraft.world.entity.Entity
 import java.util.UUID
 
 /**
@@ -45,6 +46,14 @@ object CameraController {
     fun configure(level: ServerLevel, pos: BlockPos, value: ScreenConfig) { screen(level,pos).configure(value) }
     fun setPose(level: ServerLevel, id: String, target: Position, rotation: Rotation, ticks: Int = 0, easing: String = "linear") {
         find(level,id).pose(target,rotation,ticks,easing)
+    }
+    fun setLock(level: ServerLevel, id: String, target: Entity?, eyePos: Boolean = false): CameraEntity {
+        val camera = find(level, id)
+        require(target == null || (target !== camera && target.level() === level && !target.isRemoved)) {
+            "differangle.error.camera.lock"
+        }
+        camera.targetLock = target?.let { CameraLock(it.uuid, eyePos) }
+        return camera
     }
     fun setEnabled(level: ServerLevel, id: String, enabled: Boolean) { find(level,id).enabled = enabled }
     fun setInvisible(level: ServerLevel, id: String, invisible: Boolean) { find(level,id).isInvisible = invisible }

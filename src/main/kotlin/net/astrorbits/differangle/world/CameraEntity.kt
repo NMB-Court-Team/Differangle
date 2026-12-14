@@ -21,13 +21,22 @@ class CameraEntity(type: EntityType<out CameraEntity>, level: Level) : Entity(ty
     var viewRotation: Rotation
         get() = entityData.get(ROTATION).let { Rotation(it.x(), it.y(), it.z(), it.w()) }
         set(value) { entityData.set(ROTATION, value.quaternion()) }
+    var targetLock: CameraLock?
+        get() = entityData.get(LOCK_TARGET).takeIf { it.isNotEmpty() }?.let {
+            CameraLock(java.util.UUID.fromString(it), entityData.get(LOCK_EYE))
+        }
+        internal set(value) {
+            entityData.set(LOCK_TARGET, value?.target?.toString().orEmpty())
+            entityData.set(LOCK_EYE, value?.eyePos == true)
+        }
     private var motion: Motion? = null
 
     override fun defineSynchedData(builder: SynchedEntityData.Builder) {
         builder.define(ENABLED, true).define(FOV, 70f).define(NEAR, 0.05f).define(FAR, 1024f).define(FPS, 15)
-            .define(ROTATION, Quaternionf())
+            .define(ROTATION, Quaternionf()).define(LOCK_TARGET, "").define(LOCK_EYE, false)
     }
-    fun snapshot(resolution: Resolution = Resolution()) = CameraDefinition(uuid.toString(), Position(x, y, z), viewRotation, fov, nearPlane, farPlane, resolution, fps, enabled = enabled)
+    fun snapshot(resolution: Resolution = Resolution()) = CameraDefinition(uuid.toString(), Position(x, y, z),
+        viewRotation, fov, nearPlane, farPlane, resolution, fps, enabled = enabled, lock = targetLock)
     fun pose(position: Position, rotation: Rotation, ticks: Int = 0, easing: String = "linear") {
         check(!level().isClientSide)
         require(ticks in 0..72000 && easing in listOf("step", "linear", "smoothstep"))
@@ -60,6 +69,9 @@ class CameraEntity(type: EntityType<out CameraEntity>, level: Level) : Entity(ty
         val far = input.getFloatOr("far_plane",1024f)
         if (near.isFinite() && far.isFinite() && near > 0f && far > near) { entityData.set(NEAR,near); entityData.set(FAR,far) }
         viewRotation = readRotation(input, "rotation")
+        targetLock = ScreenConfig.uuid(input.getStringOr("lock_target", ""))?.takeUnless { it == uuid }?.let {
+            CameraLock(it, input.getBooleanOr("lock_eye_pos", false))
+        }
         motion = runCatching {
             val duration = input.getIntOr("motion_ticks",0)
             if (duration !in 1..72000) null else Motion(readPosition(input,"start"),readRotation(input,"from"),readPosition(input,"end"),readRotation(input,"to"),duration,
@@ -70,6 +82,10 @@ class CameraEntity(type: EntityType<out CameraEntity>, level: Level) : Entity(ty
         out.putBoolean("Invisible", isInvisible)
         out.putBoolean("enabled",enabled); out.putFloat("fov",fov); out.putFloat("near_plane",nearPlane); out.putFloat("far_plane",farPlane); out.putInt("update_rate",fps)
         writeRotation(out,"rotation",viewRotation)
+        targetLock?.let {
+            out.putString("lock_target", it.target.toString())
+            out.putBoolean("lock_eye_pos", it.eyePos)
+        }
         motion?.let { m ->
             out.putInt("motion_ticks",m.ticks); out.putInt("path_time",m.elapsed); out.putString("easing",m.easing)
             writePosition(out,"start",m.start); writePosition(out,"end",m.end)
@@ -84,6 +100,8 @@ class CameraEntity(type: EntityType<out CameraEntity>, level: Level) : Entity(ty
         private val FAR = SynchedEntityData.defineId(CameraEntity::class.java, EntityDataSerializers.FLOAT)
         private val FPS = SynchedEntityData.defineId(CameraEntity::class.java, EntityDataSerializers.INT)
         private val ROTATION = SynchedEntityData.defineId(CameraEntity::class.java, EntityDataSerializers.QUATERNION)
+        private val LOCK_TARGET = SynchedEntityData.defineId(CameraEntity::class.java, EntityDataSerializers.STRING)
+        private val LOCK_EYE = SynchedEntityData.defineId(CameraEntity::class.java, EntityDataSerializers.BOOLEAN)
         private fun readRotation(i: ValueInput,p: String) = runCatching { Rotation(i.getFloatOr(p+"_x",0f),i.getFloatOr(p+"_y",0f),i.getFloatOr(p+"_z",0f),i.getFloatOr(p+"_w",1f)) }.getOrDefault(Rotation())
         private fun writeRotation(o: ValueOutput,p: String,r: Rotation) { o.putFloat(p+"_x",r.x);o.putFloat(p+"_y",r.y);o.putFloat(p+"_z",r.z);o.putFloat(p+"_w",r.w) }
         private fun readPosition(i: ValueInput,p: String) = Position(i.getDoubleOr(p+"_x",0.0),i.getDoubleOr(p+"_y",0.0),i.getDoubleOr(p+"_z",0.0))

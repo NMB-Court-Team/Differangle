@@ -313,7 +313,7 @@ object CameraCommands {
     }
 
     private val CAMERA_SUBCOMMANDS = listOf(
-        "list", "create", "status", "remove", "tp", "enabled", "invisible", "fov", "fps", "near", "far", "pose", "move", "look",
+        "list", "create", "status", "remove", "tp", "enabled", "invisible", "fov", "fps", "near", "far", "pose", "move", "look", "lock", "unlock",
     )
     private val SCREEN_SUBCOMMANDS = listOf("bind", "enabled", "configure", "transform", "status", "mirror", "source", "audio", "playback")
 }

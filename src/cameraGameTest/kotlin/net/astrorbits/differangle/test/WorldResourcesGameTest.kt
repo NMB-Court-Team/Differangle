@@ -7,6 +7,7 @@ import net.astrorbits.differangle.client.CameraRuntime
 import net.astrorbits.differangle.client.DifferangleClient
 import net.astrorbits.differangle.client.media.TextureMediaSession
 import net.astrorbits.differangle.client.world.ScreenEditor
+import net.astrorbits.differangle.client.world.WorldClient
 import net.astrorbits.differangle.media.MediaConfig
 import net.astrorbits.differangle.media.MediaFit
 import net.astrorbits.differangle.media.MediaRuntime
@@ -87,6 +88,57 @@ class WorldResourcesGameTest : FabricClientGameTest {
             context.waitFor({ client -> client.level!!.entitiesForRendering().filterIsInstance<CameraEntity>()
                 .any { it.uuid == uuid && !it.isInvisible && it.enabled } },100)
             context.takeScreenshot("persistent-screen-front")
+            world.server.runCommand("summon minecraft:armor_stand 3 -60 10 {NoGravity:1b,Tags:[lock_test]}")
+            val selector = "@e[type=minecraft:armor_stand,tag=lock_test,limit=1]"
+            world.server.runCommand("differangle camera lock test-camera $selector eyePos")
+            val lock = world.server.computeOnServer<CameraLock, RuntimeException> { server ->
+                val level = server.overworld()
+                val camera = CameraController.find(level, uuid.toString())
+                val lock = checkNotNull(camera.targetLock)
+                check(lock.eyePos && level.getEntity(lock.target)?.type == net.minecraft.world.entity.EntityTypes.ARMOR_STAND)
+                val output = net.minecraft.world.level.storage.TagValueOutput.createWithContext(net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess())
+                camera.saveWithoutId(output)
+                val restored = CameraEntity(WorldResources.cameraType, level)
+                restored.load(net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess(), output.buildResult()))
+                check(restored.targetLock == lock) { "Camera lock did not survive the save." }
+                lock
+            }
+            fun definition() = DifferangleClient.runtime.system.cameras().single { it.id == uuid.toString() }
+            context.waitFor({ definition().lock == lock && it.level!!.getEntity(lock.target) != null }, 100)
+            context.waitTicks(8)
+            context.takeScreenshot("camera-lock-eyes")
+            context.runOnClient<RuntimeException> { client ->
+                val level = client.level!!
+                val target = checkNotNull(level.getEntity(lock.target))
+                val camera = definition()
+                val oldX = target.xo
+                try {
+                    target.xo = target.x - 4.0
+                    for (partial in listOf(0.25f, 0.75f)) {
+                        val view = WorldClient.resolveView(camera, level, partial)
+                        val eye = target.getEyePosition(partial)
+                        val offset = eye.subtract(camera.position.x, camera.position.y, camera.position.z).normalize()
+                        val forward = view.rotation.quaternion().transform(org.joml.Vector3d(0.0, 0.0, -1.0))
+                        check(forward.distance(offset.x, offset.y, offset.z) < 1e-5) { "Camera missed the interpolated eye position." }
+                    }
+                } finally { target.xo = oldX }
+            }
+            world.server.runCommand("differangle camera lock $uuid ${lock.target}")
+            context.waitFor({ definition().lock == lock.copy(eyePos = false) }, 100)
+            context.runOnClient<RuntimeException> { client ->
+                val camera = definition()
+                val pos = client.level!!.getEntity(lock.target)!!.position()
+                check(WorldClient.resolveView(camera, client.level!!, 1f) == camera.lookingAt(Position(pos.x, pos.y, pos.z)))
+            }
+            world.server.runCommand("kill $selector")
+            context.waitFor({ it.level!!.getEntity(lock.target) == null }, 100)
+            context.runOnClient<RuntimeException> { client ->
+                val camera = definition()
+                check(camera.lock != null && WorldClient.resolveView(camera, client.level!!, 1f) == camera)
+            }
+            world.server.runCommand("differangle camera unlock $uuid")
+            context.waitFor({ definition().lock == null }, 100)
+            println("[camera] verified target sync, eye interpolation, save, missing target and unlock")
             // Real /clone carries the entire NBT payload; only placed Screen identity changes.
             world.server.runCommand("clone 0 -59 4 0 -59 4 3 -59 4")
             context.waitTicks(10)

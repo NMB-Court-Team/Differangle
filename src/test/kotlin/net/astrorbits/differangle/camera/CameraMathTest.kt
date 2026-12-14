@@ -20,6 +20,18 @@ class CameraMathTest {
         assertVector(Vector3f(0f, 0f, 1f), Rotation.minecraftDegrees(0f, 0f).quaternion().transform(Vector3f(0f, 0f, -1f)))
     }
 
+    @Test fun `locking centers targets in every quadrant and preserves the manual pose at zero distance`() {
+        val eye = Position(29_999_000.0, 120.0, -29_999_000.0)
+        val camera = CameraDefinition("locked", eye, Rotation.minecraftDegrees(40f, -13f, 9f))
+        for (dir in listOf(Vector3f(1f, 2f, 3f), Vector3f(-2f, -3f, -1f), Vector3f(0f, 1f, 0f),
+            Vector3f(0f, -1f, 0f), Vector3f(.125f, 0f, -.125f))) {
+            val view = camera.lookingAt(Position(eye.x + dir.x, eye.y + dir.y, eye.z + dir.z))
+            assertEquals(eye, view.position)
+            assertVector(Vector3f(0f, 0f, -1f), view.viewMatrix().transformDirection(dir.normalize()))
+        }
+        assertSame(camera, camera.lookingAt(eye))
+    }
+
     @Test fun `projection uses independent FOV aspect and clipping planes`() {
         val camera = CameraDefinition("a", fov = 90f, nearPlane = 1f, farPlane = 10f, resolution = Resolution(200, 100))
         val projection = camera.projectionMatrix()

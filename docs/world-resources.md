@@ -28,6 +28,8 @@ Camera 和 Screen 由服务端保存并同步，单人与多人采用同一路�
 /differangle camera pose <id> <x> <y> <z> <yaw> <pitch> <roll> [ticks] [easing]
 /differangle camera move <id> <x> <y> <z> [ticks] [easing]
 /differangle camera look <id> <yaw> <pitch> <roll> [ticks] [easing]
+/differangle camera lock <id> <单个实体> [pos|eyePos]
+/differangle camera unlock <id>
 /differangle screen bind <x> <y> <z> <camera-uuid|none>
 /differangle screen configure <x> <y> <z> <width> <height> <resX> <resY> <fps>
 /differangle screen transform <x> <y> <z> <offsetX> <offsetY> <offsetZ> <yaw> <pitch> <roll>
@@ -36,6 +38,10 @@ Camera 和 Screen 由服务端保存并同步，单人与多人采用同一路�
 ```
 
 指令坐标为绝对坐标，名称不含空格；重名时必须使用 UUID。`ticks` 默认 0，即立即设置。`easing` 支持 `step`、`linear`、`smoothstep`；旋转采用 shortest-path quaternion slerp。两点运动与播放进度写入实体存档。
+
+玩家执行 `/differangle camera lock lobby @s eyePos` 后，摄像机保持原位，始终对准该玩家的眼睛。省略 `eyePos` 或指定 `pos` 时对准实体坐标。目标可用玩家名、UUID 或只选中一个实体的选择器指定，须与摄像机同维度，且不能是摄像机自身。`camera status` 和 `camera list` 显示锁定状态。
+
+锁定只控制画面朝向，`move` 仍可移动机位。客户端每次刷新画面时按实体渲染进度插值，刷新频率仍受摄像机和屏幕设置限制。目标未加载或与镜头重合时使用手动朝向，目标恢复后继续锁定。目标 UUID 和瞄准点随摄像机存档。`/differangle camera unlock lobby` 恢复 `look` 或 `pose` 设置的朝向。
 
 `/differangle camera invisible <id> false` 显示轴线、视锥及 UUID，摄像机仍然无碰撞、无选取、无重力和阴影。
 

@@ -14,6 +14,7 @@ import net.astrorbits.differangle.client.render.PreparedCameraView
 import net.astrorbits.differangle.client.render.TextureCameraBackend
 import net.astrorbits.differangle.client.render.compat.IrisCameraScope
 import net.astrorbits.differangle.client.world.WorldGeometry
+import net.astrorbits.differangle.client.world.WorldClient
 import net.astrorbits.differangle.client.media.ClientMediaBackend
 import net.astrorbits.differangle.client.media.LiveClient
 import net.astrorbits.differangle.client.media.TextureMediaSession
@@ -283,7 +284,8 @@ class CameraRuntime : AutoCloseable {
                 net.astrorbits.differangle.client.world.WorldClient.blocks.forEach { block ->
                     WorldGeometry.housing(block,origin,camera.viewRotationMatrix,target,gpu.compositor)
                 }
-                WorldGeometry.debug(origin,camera.viewRotationMatrix,target,gpu.compositor)
+                WorldGeometry.debug(origin, camera.viewRotationMatrix, target, gpu.compositor, cameras,
+                    client.deltaTracker.getGameTimeDeltaPartialTick(false))
                 surfaces.forEach {
                     gpu.compositor.backing(it.modelMatrix(origin),camera.viewRotationMatrix,target)
                 }
@@ -456,8 +458,10 @@ class CameraRuntime : AutoCloseable {
             val loadedDistance = (client.options.effectiveRenderDistance * 16).toFloat()
             val start = System.nanoTime()
             try {
-                renderer!!.prepare(camera, context!!.levelRenderer(), environments.sample(world!!, camera,
-                    client.deltaTracker.getGameTimeDeltaPartialTick(false), loadedDistance), embedded)
+                val level = requireNotNull(world)
+                val partial = client.deltaTracker.getGameTimeDeltaPartialTick(false)
+                val view = WorldClient.resolveView(camera, level, partial)
+                renderer!!.prepare(view, context!!.levelRenderer(), environments.sample(level, view, partial, loadedDistance), embedded)
             } finally {
                 phasePrepareMillis = (System.nanoTime() - start) / 1_000_000.0
             }

@@ -1,6 +1,7 @@
 package net.astrorbits.differangle.client.world
 
 import com.mojang.blaze3d.pipeline.RenderTarget
+import net.astrorbits.differangle.camera.CameraDefinition
 import net.astrorbits.differangle.camera.Position
 import net.astrorbits.differangle.client.render.CameraCompositor
 import net.astrorbits.differangle.world.ScreenBlockEntity
@@ -27,10 +28,13 @@ object WorldGeometry {
         val end=screen.rotation.quaternion().transform(Vector3d(0.0,0.0,-(depth).toDouble())).add(screen.position.x,screen.position.y,screen.position.z)
         line(start,end,.045f,origin,view,target,gpu,Vector4f(.15f,.16f,.18f,1f))
     }
-    fun debug(origin: Position,view: Matrix4f,target: RenderTarget,gpu: CameraCompositor) {
+    fun debug(origin: Position, view: Matrix4f, target: RenderTarget, gpu: CameraCompositor,
+              cameras: Map<String, CameraDefinition>, partialTick: Float) {
         for (camera in WorldClient.debugCameras) {
-            val center=Vector3d(camera.x,camera.y,camera.z)
-            val q=camera.viewRotation.quaternion()
+            val source = cameras[camera.uuid.toString()] ?: continue
+            val definition = WorldClient.resolveView(source, camera.level(), partialTick)
+            val center = definition.position.run { Vector3d(x, y, z) }
+            val q = definition.rotation.quaternion()
             val axes=listOf(Vector3d(.6,0.0,0.0) to Vector4f(1f,.1f,.1f,1f),Vector3d(0.0,.6,0.0) to Vector4f(.1f,1f,.1f,1f),Vector3d(0.0,0.0,-.6) to Vector4f(.1f,.4f,1f,1f))
             axes.forEach { (end,color) -> line(center,q.transform(end).add(center),.015f,origin,view,target,gpu,color) }
             val half=kotlin.math.tan(Math.toRadians(camera.fov.toDouble()/2)).coerceAtMost(3.0)

@@ -2,6 +2,7 @@ package net.astrorbits.differangle.camera
 
 import org.joml.Matrix4f
 import org.joml.Quaternionf
+import java.util.UUID
 
 /** Immutable world coordinates. Subtract the render origin before converting to floats. */
 data class Position(val x: Double = 0.0, val y: Double = 0.0, val z: Double = 0.0) {
@@ -40,6 +41,8 @@ data class Resolution(val width: Int = 256, val height: Int = 144) {
     }
 }
 
+data class CameraLock(val target: UUID, val eyePos: Boolean = false)
+
 data class CameraDefinition(
     val id: String,
     val position: Position = Position(),
@@ -54,6 +57,7 @@ data class CameraDefinition(
     val offAxis: OffAxisProjection? = null,
     /** True only for the reflected observer used by a Texture-mode mirror. */
     val mirrored: Boolean = false,
+    val lock: CameraLock? = null,
 ) {
     init {
         require(id.isNotBlank())
@@ -63,6 +67,17 @@ data class CameraDefinition(
     }
 
     val intervalNanos: Long get() = 1_000_000_000L / updateRate
+
+    fun lookingAt(target: Position): CameraDefinition {
+        val dx = target.x - position.x
+        val dy = target.y - position.y
+        val dz = target.z - position.z
+        val horizontal = kotlin.math.hypot(dx, dz)
+        if (horizontal < 1e-8 && kotlin.math.abs(dy) < 1e-8) return this
+        val yaw = if (horizontal < 1e-8) 0.0 else Math.toDegrees(kotlin.math.atan2(-dx, dz))
+        val pitch = Math.toDegrees(kotlin.math.atan2(-dy, horizontal))
+        return copy(rotation = Rotation.minecraftDegrees(yaw.toFloat(), pitch.toFloat()))
+    }
 
     /** Consumes vertices relative to [origin], which the drawing backend must also use. */
     fun viewMatrix(origin: Position = position): Matrix4f = Matrix4f()

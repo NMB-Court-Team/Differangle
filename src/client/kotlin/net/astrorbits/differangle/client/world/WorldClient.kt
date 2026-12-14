@@ -23,6 +23,7 @@ import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 import net.minecraft.server.permissions.Permissions
 import net.minecraft.world.level.ClipContext
+import net.minecraft.world.level.Level
 import net.minecraft.world.phys.HitResult
 import org.joml.Quaternionf
 import org.joml.Vector3d
@@ -190,6 +191,14 @@ object WorldClient {
         blocks.forEach { runtime.system.putScreen(definition(it)) }
         cameras=nextCameras; screens=nextScreens
     }
+    fun resolveView(camera: CameraDefinition, level: Level, partialTick: Float): CameraDefinition {
+        val lock = camera.lock ?: return camera
+        val target = level.getEntity(lock.target)?.takeUnless { it.isRemoved } ?: return camera
+        val tick = if (level.tickRateManager().isEntityFrozen(target)) 1f else partialTick
+        val point = if (lock.eyePos) target.getEyePosition(tick) else target.getPosition(tick)
+        return camera.lookingAt(Position(point.x, point.y, point.z))
+    }
+
     fun baseRotation(entity: ScreenBlockEntity): Quaternionf = when(entity.blockState.getValue(ScreenBlock.FACING)) {
         Direction.SOUTH -> Quaternionf()
         Direction.NORTH -> Quaternionf().rotationY(Math.PI.toFloat())
