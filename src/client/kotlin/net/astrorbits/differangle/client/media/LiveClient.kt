@@ -3,6 +3,8 @@ package net.astrorbits.differangle.client.media
 import com.mojang.blaze3d.platform.NativeImage
 import net.astrorbits.differangle.client.world.WorldClient
 import net.astrorbits.differangle.media.LivePacket
+import net.astrorbits.differangle.media.LiveFrameAssembler
+import net.astrorbits.differangle.media.LiveQuality
 import net.astrorbits.differangle.media.MediaRequest
 import net.astrorbits.differangle.world.ScreenBlockEntity
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
@@ -22,6 +24,7 @@ import javax.imageio.stream.MemoryCacheImageInputStream
 object LiveClient {
     var openStudio: ((ScreenBlockEntity, Screen) -> Unit)? = null
     var publishing: UUID? = null
+    var monitorOriginal = true
     var rejected: ((UUID) -> Unit)? = null
     private val streams = mutableMapOf<String, Stream>()
     private val audio = FabricLoader.getInstance().isModLoaded("watermedia")
@@ -60,6 +63,7 @@ object LiveClient {
 
     fun hasVideo(id: String) = streams[id]?.texture != null
     fun texture(id: String) = streams[id]?.texture?.textureView
+    fun audioSource(id: String) = streams[id]?.output?.engine?.source()
     fun stopAudio() { streams.values.forEach { it.stopAudio() } }
     fun clear() {
         streams.values.forEach { it.close() }
@@ -67,20 +71,26 @@ object LiveClient {
     }
 
     private class Stream(val session: UUID) {
+        private val localPublisher = session == publishing
         var lastPacket = System.nanoTime()
         var texture: DynamicTexture? = null
-        private var decoding: CompletableFuture<IntArray?>? = null
+        private val assembler = LiveFrameAssembler()
+        private var decoding: CompletableFuture<Frame?>? = null
         private val pcm = ByteBuffer.allocateDirect(LivePacket.STEREO).order(ByteOrder.LITTLE_ENDIAN)
         private val queue = ArrayDeque<LivePacket>()
-        private var playing = false
+        var output: SpatialAudioOutput? = null
+            private set
+        private var writer: PcmWriter? = null
         private var failed = false
 
         fun receive(packet: LivePacket) {
             lastPacket = System.nanoTime()
-            if (packet.video.isNotEmpty() && decoding == null) {
-                decoding = CompletableFuture.supplyAsync { runCatching { decode(packet.video) }.getOrNull() }
+            val frame = assembler.accept(packet)
+            if (frame != null && decoding == null) {
+                decoding = CompletableFuture.supplyAsync { runCatching { decode(frame) }.getOrNull() }
             }
-            if (packet.sound.isNotEmpty() || packet.mic.isNotEmpty() && session != publishing) {
+            if (localPublisher && !monitorOriginal) return
+            if (packet.sound.isNotEmpty() || packet.mic.isNotEmpty() && !localPublisher) {
                 if (queue.size >= 3) queue.removeFirst()
                 queue.addLast(packet)
             }
@@ -89,12 +99,16 @@ object LiveClient {
         fun tick(request: MediaRequest) {
             decoding?.takeIf { it.isDone }?.let { job ->
                 decoding = null
-                job.join()?.let { pixels ->
-                    val target = texture ?: DynamicTexture({ "Differangle Studio" },
-                        NativeImage(LivePacket.WIDTH, LivePacket.HEIGHT, false)).also { texture = it }
-                    pixels.forEachIndexed { index, pixel ->
-                        target.pixels.setPixel(index % LivePacket.WIDTH, LivePacket.HEIGHT - 1 - index / LivePacket.WIDTH, pixel)
+                job.join()?.let { (quality, pixels) ->
+                    val width = quality.width
+                    val height = quality.height
+                    if (texture?.pixels?.width != width) {
+                        texture?.close()
+                        texture = null
                     }
+                    val target = texture ?: DynamicTexture({ "Differangle Studio" },
+                        NativeImage(width, height, false)).also { texture = it }
+                    target.pixels.pixelBytes.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(pixels)
                     target.upload()
                 }
             }
@@ -103,25 +117,29 @@ object LiveClient {
                 stopAudio()
                 return
             }
-            val gain = Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.RECORDS)
-            while (queue.isNotEmpty()) {
-                val packet = queue.removeFirst()
-                mix(packet, pcm, session != publishing)
-                try {
-                    playing = true
-                    if (!SpeakerVoice.submit(session, pcm, request, gain)) error("Could not start live audio")
-                } catch (failure: Throwable) {
-                    failed = true
-                    stopAudio()
-                    logger.warn("[studio] failed to play live audio", failure)
-                    return
+            if (queue.isEmpty() && output == null) return
+            try {
+                val gain = Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.RECORDS)
+                val current = output ?: SpatialAudioOutput(4).also { output = it }
+                current.update(request, DifferangleClientPlayback.adjustGain(request, gain))
+                val sink = writer ?: PcmWriter(current.engine).also { writer = it }
+                while (queue.isNotEmpty()) {
+                    mix(queue.first(), pcm, !localPublisher)
+                    if (!sink.offer(pcm)) break
+                    queue.removeFirst()
                 }
+            } catch (failure: Throwable) {
+                failed = true
+                stopAudio()
+                logger.warn("[studio] failed to play live audio", failure)
             }
         }
 
         fun stopAudio() {
-            if (playing) runCatching { SpeakerVoice.stop(session) }
-            playing = false
+            queue.clear()
+            writer = null
+            output?.engine?.release()
+            output = null
         }
 
         fun close() {
@@ -144,14 +162,25 @@ object LiveClient {
         target.flip()
     }
 
-    private fun decode(frame: ByteArray): IntArray? {
+    private data class Frame(val quality: LiveQuality, val pixels: IntArray)
+
+    private fun decode(frame: ByteArray): Frame? {
         val reader = ImageIO.getImageReadersByFormatName("JPEG").next()
         try {
             MemoryCacheImageInputStream(frame.inputStream()).use {
                 reader.setInput(it, true, true)
-                if (reader.getWidth(0) != LivePacket.WIDTH || reader.getHeight(0) != LivePacket.HEIGHT) return null
+                val quality = LiveQuality.entries.firstOrNull {
+                    reader.getWidth(0) == it.width && reader.getHeight(0) == it.height
+                } ?: return null
                 val image = reader.read(0)
-                return image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+                // 纹理的原点在左下角。解码线程完成翻转和 ARGB 到 ABGR 的转换。
+                val pixels = IntArray(image.width * image.height)
+                image.getRGB(0, 0, image.width, image.height, pixels, pixels.size - image.width, -image.width)
+                for (i in pixels.indices) {
+                    val p = pixels[i]
+                    pixels[i] = (p and 0xff00ff00.toInt()) or ((p and 255) shl 16) or ((p ushr 16) and 255)
+                }
+                return Frame(quality, pixels)
             }
         } finally {
             reader.dispose()

@@ -59,11 +59,16 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
                 it.setResponder { text -> values[key] = text }
             })
         }
+        val studio = net.astrorbits.differangle.client.media.LiveClient.openStudio
+        val spacing = if (studio == null) 102 else 76
+        if (studio != null) addRenderableWidget(Button.builder(Component.literal("直播控制台")) {
+            studio(entity, this)
+        }.bounds(left + 228, 23, 72, 20).build()).active = canEdit()
         Page.entries.forEachIndexed { index, tab ->
             addRenderableWidget(Button.builder(Component.translatable("differangle.screen.editor.page.${tab.key}")) {
                 page = tab
                 rebuildWidgets()
-            }.bounds(left + index * 102, 23, 96, 20).build()).active = page != tab
+            }.bounds(left + index * spacing, 23, spacing - 6, 20).build()).active = page != tab
         }
         when (page) {
             Page.SCREEN -> {

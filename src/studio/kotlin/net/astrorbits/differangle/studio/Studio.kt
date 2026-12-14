@@ -1,11 +1,9 @@
 package net.astrorbits.differangle.studio
 
 import com.mojang.blaze3d.platform.InputConstants
-import com.sun.jna.Pointer
-import com.sun.jna.platform.win32.User32
-import com.sun.jna.platform.win32.WinDef
 import net.astrorbits.differangle.client.media.LiveClient
 import net.astrorbits.differangle.media.LivePacket
+import net.astrorbits.differangle.media.LiveQuality
 import net.astrorbits.differangle.world.ScreenBlockEntity
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents
@@ -13,18 +11,23 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
+import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.network.chat.Component
 import net.minecraft.server.permissions.Permissions
 import org.lwjgl.glfw.GLFW
 import org.slf4j.LoggerFactory
+import java.util.Properties
 import java.util.UUID
+import javax.sound.sampled.AudioSystem
 import javax.sound.sampled.Mixer
+import javax.sound.sampled.TargetDataLine
 
 class Studio : ClientModInitializer {
     override fun onInitializeClient() {
         if (!System.getProperty("os.name").startsWith("Windows")) return
+        loadSettings()
         LiveClient.openStudio = { entity, parent -> Minecraft.getInstance().gui.setScreen(StudioScreen(entity, parent)) }
         LiveClient.rejected = { stop("这个屏幕已有主播", false) }
         val stopKey = KeyMappingHelper.registerKeyMapping(KeyMapping("key.differangle.stop_live",
@@ -34,7 +37,7 @@ class Studio : ClientModInitializer {
             tick(client)
         }
         ClientPlayConnectionEvents.DISCONNECT.register { _, _ -> stop(notify = false) }
-        ClientLifecycleEvents.CLIENT_STOPPING.register { stop(notify = false) }
+        ClientLifecycleEvents.CLIENT_STOPPING.register { stop(notify = false); saveSettings() }
         Runtime.getRuntime().addShutdownHook(Thread { capture?.close() })
     }
 
@@ -46,15 +49,50 @@ class Studio : ClientModInitializer {
         private lateinit var base: LivePacket
         private var ticks = 0
         var device: Mixer.Info? = null
+        var originalLevel = 100
+        var micLevel = 100
+        var quality = LiveQuality.STANDARD
+        private val settings get() = FabricLoader.getInstance().configDir.resolve("differangle/studio.properties").toFile()
         var message = ""
+
+        fun devices() = AudioSystem.getMixerInfo().filter { info ->
+            AudioSystem.getMixer(info).targetLineInfo.any { it.lineClass == TargetDataLine::class.java }
+        }
+
+        private fun loadSettings() {
+            if (!settings.isFile) return
+            runCatching {
+                val values = Properties().apply { settings.inputStream().use { load(it) } }
+                quality = LiveQuality.entries.firstOrNull { it.name == values.getProperty("quality") } ?: LiveQuality.STANDARD
+                originalLevel = values.getProperty("original")?.toIntOrNull()?.coerceIn(0, 200) ?: 100
+                micLevel = values.getProperty("mic")?.toIntOrNull()?.coerceIn(0, 200) ?: 100
+                device = devices().firstOrNull { it.name == values.getProperty("device") }
+            }.onFailure { logger.warn("[studio] failed to load preferences", it) }
+        }
+
+        fun saveSettings() {
+            runCatching {
+                val values = Properties()
+                values.setProperty("quality", quality.name)
+                values.setProperty("original", originalLevel.toString())
+                values.setProperty("mic", micLevel.toString())
+                device?.let { values.setProperty("device", it.name) }
+                settings.parentFile.mkdirs()
+                settings.outputStream().use { values.store(it, null) }
+            }.onFailure { logger.warn("[studio] failed to save preferences", it) }
+        }
 
         fun start(entity: ScreenBlockEntity, source: Source?, original: Boolean, mic: Boolean) {
             if (capture != null) return
             if (!entity.config.enabled || entity.isRemoved) { message = "请先启用屏幕"; return }
             if (!ClientPlayNetworking.canSend(LivePacket.TYPE)) { message = "服务端不支持直播"; return }
             if (source == null && !mic) { message = "请选择画面或开启麦克风"; return }
+            if (source is Source.Window && (source.pid == 0L || WindowsAudio.windowPid(source.hwnd) != source.pid)) {
+                message = "窗口已关闭，请重新选择"
+                return
+            }
             val input = try {
-                Capture(source, original)
+                Capture(source, quality, original)
             } catch (failure: Exception) {
                 logger.warn("[studio] failed to launch FFmpeg", failure)
                 message = "无法启动 FFmpeg，请检查安装路径"
@@ -65,9 +103,11 @@ class Studio : ClientModInitializer {
                 return
             }
             message = ""
+            if (original && (source is Source.Window || source is Source.Desktop)) switchSound(input, true)
             ticks = 0
             base = LivePacket(entity.blockPos, entity.screenUuid, UUID.randomUUID(), false)
             LiveClient.publishing = base.session
+            LiveClient.monitorOriginal = source is Source.Video
             target = entity
             capture = input
         }
@@ -82,6 +122,16 @@ class Studio : ClientModInitializer {
             false
         }
 
+        fun switchSound(input: Capture, enabled: Boolean) {
+            try {
+                input.setSound(enabled)
+                message = ""
+            } catch (failure: Exception) {
+                logger.warn("[studio] failed to start application audio", failure)
+                message = "无法采集应用声音，已关闭原声"
+            }
+        }
+
         private fun tick(client: Minecraft) {
             val input = capture ?: return
             val entity = target ?: return
@@ -91,15 +141,23 @@ class Studio : ClientModInitializer {
                 return
             }
             input.problem?.let { stop(it); return }
+            if (input.audioFailed) {
+                input.setSound(false)
+                message = "系统不支持或已中断声音采集，画面仍在直播"
+                client.player?.sendSystemMessage(Component.literal(message))
+            }
             val window = input.source as? Source.Window
-            if (window != null && !User32.INSTANCE.IsWindow(WinDef.HWND(Pointer(window.hwnd)))) {
+            if (window != null && WindowsAudio.windowPid(window.hwnd) != window.pid) {
                 stop("共享窗口已关闭")
                 return
             }
-            if (input.ended && input.frames.get() == null) { stop("播放结束"); return }
-            ClientPlayNetworking.send(input.next(base))
-            if (ticks++ % 20 == 0) client.player?.sendOverlayMessage(Component.literal(
-                if (input.micOn) "● 直播中　麦克风已开启" else "● 直播中　麦克风已关闭"))
+            if (input.ended) { stop("播放结束"); return }
+            for (part in input.next(base, originalLevel, micLevel).split()) ClientPlayNetworking.send(part)
+            if (ticks++ % 20 == 0) {
+                val state = if (input.paused) "视频已暂停" else "直播中"
+                val mic = if (input.micOn) "麦克风已开启" else "麦克风已关闭"
+                client.player?.sendOverlayMessage(Component.literal("● $state　$mic"))
+            }
         }
 
         fun stop(reason: String = "直播已结束", notify: Boolean = true) {
@@ -109,8 +167,8 @@ class Studio : ClientModInitializer {
             LiveClient.publishing = null
             input.close()
             message = reason
-            if (notify && Minecraft.getInstance().connection != null) {
-                ClientPlayNetworking.send(base.stop())
+            if (Minecraft.getInstance().connection != null) {
+                if (notify && ClientPlayNetworking.canSend(LivePacket.TYPE)) ClientPlayNetworking.send(base.stop())
                 Minecraft.getInstance().player?.sendOverlayMessage(Component.literal(message))
             }
         }

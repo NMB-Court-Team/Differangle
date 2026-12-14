@@ -32,7 +32,7 @@ class SpeakerStream(bufferCount: Int = ALEngine.DEFAULT_BUFFER_COUNT) {
     private var previousSinks: List<ALEngine.Sink> = emptyList()
     private var previousGain = Float.NaN
     private var previousDistance = Float.NaN
-    private var formatted = false
+    private val writer = PcmWriter(engine)
     private var buffer: ByteBuffer? = null
 
     /**
@@ -89,18 +89,12 @@ class SpeakerStream(bufferCount: Int = ALEngine.DEFAULT_BUFFER_COUNT) {
     @Synchronized
     fun offer(pcm: ShortArray): Boolean {
         if (engine.released() || pcm.isEmpty() || pcm.size % 2 != 0) return false
-        if (!formatted) {
-            call(engine, "format", SampleType.S16, 2, SAMPLE_RATE)
-            formatted = true
-        }
         val direct = buffer?.takeIf { it.capacity() >= pcm.size * 2 }
             ?: ByteBuffer.allocateDirect(pcm.size * 2).order(ByteOrder.nativeOrder()).also { buffer = it }
         direct.clear()
         for (sample in pcm) direct.putShort(sample)
         direct.flip()
-        val queued = call(engine, "upload", direct, PcmTap.UNKNOWN_POSITION) as? Boolean ?: false
-        if (queued) call(engine, "play")
-        return queued
+        return writer.offer(direct)
     }
 
     /** 丢掉排进去还没播出的部分，正在播的那一块也一起停掉；之后再排进一块时接着播。 */
@@ -127,7 +121,6 @@ class SpeakerStream(bufferCount: Int = ALEngine.DEFAULT_BUFFER_COUNT) {
 
     private companion object {
         val LOGGER = LoggerFactory.getLogger("Differangle")
-        const val SAMPLE_RATE = 48_000
         /** 画面音量上限和调用方给的音量倍率上限相乘。 */
         const val MAX_GAIN = 16f
         const val SOURCE_DISTANCE_MODEL = 0xD000
@@ -146,4 +139,18 @@ private fun call(engine: SFXEngine, name: String, vararg args: Any?): Any? {
     val method = SFXEngine::class.java.declaredMethods.single { it.name == name && it.parameterCount == args.size }
     method.isAccessible = true
     return method.invoke(engine, *args)
+}
+
+internal class PcmWriter(private val engine: SFXEngine) {
+    private var formatted = false
+
+    fun offer(pcm: ByteBuffer): Boolean {
+        if (!formatted) {
+            check(call(engine, "format", SampleType.S16, 2, 48000) == true) { "Unsupported live audio format" }
+            formatted = true
+        }
+        if (call(engine, "upload", pcm, PcmTap.UNKNOWN_POSITION) != true) return false
+        call(engine, "play")
+        return true
+    }
 }

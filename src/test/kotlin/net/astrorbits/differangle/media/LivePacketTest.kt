@@ -34,6 +34,24 @@ class LivePacketTest {
     }
 
     @Test
+    fun fragmentsCarryAudioOnceAndRecoverAtNextFrame() {
+        val id = UUID.randomUUID()
+        val bytes = ByteArray(LivePacket.MAX_FRAME * 3 + 1) { it.toByte() }
+        val packet = LivePacket(BlockPos.ZERO, id, id, false, bytes, ByteArray(LivePacket.STEREO))
+        val parts = packet.split()
+        assertEquals(4, parts.size)
+        assertTrue(parts.all { it.valid() })
+        assertEquals(1, parts.count { it.sound.isNotEmpty() })
+        val assembler = LiveFrameAssembler()
+        assertNull(assembler.accept(parts[0]))
+        assertNull(assembler.accept(parts[2]))
+        assertNull(assembler.accept(parts[3]))
+        assertArrayEquals(bytes, parts.mapNotNull(assembler::accept).single())
+        assertFalse(LivePacket(BlockPos.ZERO, id, id, false, byteArrayOf(0), part = 0, count = 2).valid())
+        assertFalse(LivePacket(BlockPos.ZERO, id, id, false, byteArrayOf(0), part = 1, count = 1).valid())
+    }
+
+    @Test
     fun invalidTracksAreRejected() {
         val id = UUID.randomUUID()
         assertFalse(LivePacket(BlockPos.ZERO, id, id, false, sound = byteArrayOf(1)).valid())

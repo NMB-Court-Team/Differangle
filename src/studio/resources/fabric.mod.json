@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "id": "differangle_studio",
-  "version": "0.1.0",
+  "version": "${version}",
   "name": "Differangle Studio",
   "environment": "client",
   "entrypoints": { "client": ["net.astrorbits.differangle.studio.Studio"] },
-  "depends": { "differangle": "*", "minecraft": "26.2" }
+  "depends": { "differangle": "=${version}", "minecraft": "${minecraft_version}" }
 }

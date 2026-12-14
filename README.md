@@ -16,7 +16,7 @@ Texture 为每台摄像机保留颜色和深度缓存，多个屏幕可以共享
 
 网络媒体屏幕现已接入 Bilibili 普通投稿视频 URL、HTTP/HTTPS MP4 URL 和 PNG/JPEG 图片 URL，并提供声音开关、音量与距离衰减配置。视频使用外部依赖 WaterMedia 3 和 WaterMedia Binaries，覆盖 Windows x86-64、Linux x86-64/ARM64、macOS Intel/Apple Silicon；使用方式、依赖与限制见[网络媒体屏幕说明](docs/media-screens.md)。
 
-主播推流、观众端接收和平台适配见[直播方案与 Windows 原型](docs/studio.md)。
+Studio 主播扩展仅支持 Windows。观众只需安装基础模组及播放依赖。安装、开播和构建要求见 [Windows 直播说明](docs/studio.md)。
 
 ## 构建与测试
 

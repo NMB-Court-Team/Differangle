@@ -15,6 +15,7 @@ import net.astrorbits.differangle.client.render.TextureCameraBackend
 import net.astrorbits.differangle.client.render.compat.IrisCameraScope
 import net.astrorbits.differangle.client.world.WorldGeometry
 import net.astrorbits.differangle.client.media.ClientMediaBackend
+import net.astrorbits.differangle.client.media.LiveClient
 import net.astrorbits.differangle.client.media.TextureMediaSession
 import net.astrorbits.differangle.media.MediaConfig
 import net.astrorbits.differangle.media.MediaFit
@@ -153,7 +154,8 @@ class CameraRuntime : AutoCloseable {
     }
 
     fun syncMedia(requested: Map<String, MediaRequest>) {
-        media.sync(requested.filterValues {
+        LiveClient.sync(requested)
+        media.sync(requested.filterKeys { !LiveClient.hasVideo(it) }.filterValues {
             it.config.sourceType in setOf(MediaSourceType.IMAGE, MediaSourceType.VIDEO, MediaSourceType.BILIBILI)
         })
         media.tick()
@@ -161,7 +163,10 @@ class CameraRuntime : AutoCloseable {
 
     fun mediaSession(screenId: String) = media.session(screenId)
 
-    fun beforeSoundReload() = media.forEachSession { (it as? TextureMediaSession)?.beforeSoundReload() }
+    fun beforeSoundReload() {
+        LiveClient.stopAudio()
+        media.forEachSession { (it as? TextureMediaSession)?.beforeSoundReload() }
+    }
 
     fun switchMode(value: CameraMode) {
         RenderSystem.assertOnRenderThread()
@@ -195,6 +200,7 @@ class CameraRuntime : AutoCloseable {
     }
 
     fun clear() {
+        LiveClient.clear()
         system.clear()
         reloadResources()
     }
@@ -243,8 +249,13 @@ class CameraRuntime : AutoCloseable {
         val surfaces = system.screens().filter {
             it.isFrontFacing(origin) && camera.cullFrustum.isVisible(bounds(it, origin))
         }
-        fun isMedia(screen: ScreenDefinition) = media.session(screen.id) is TextureMediaSession
+        fun isMedia(screen: ScreenDefinition) = LiveClient.hasVideo(screen.id) || media.session(screen.id) is TextureMediaSession
         fun drawMedia(screen: ScreenDefinition, target: RenderTarget, compositor: CameraCompositor): Boolean {
+            LiveClient.texture(screen.id)?.let { live ->
+                val surface = screen.fitAspect(live.getWidth(0).toFloat() / live.getHeight(0))
+                compositor.surface(surface, origin, camera.viewRotationMatrix, target, live)
+                return true
+            }
             val session = media.session(screen.id) as? TextureMediaSession ?: return false
             if (session.playbackEnded) return false
             val image = session.textureView() ?: return false

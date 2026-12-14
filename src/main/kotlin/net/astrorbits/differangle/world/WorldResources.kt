@@ -28,6 +28,7 @@ object WorldResources {
     fun initialize() {
         WorldCommands.register()
         BindingTool.initialize()
+        net.astrorbits.differangle.media.LiveRelay.initialize()
         net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.BEFORE.register { _, player, _, state, _ ->
             state.block !== screenBlock || (player as? net.minecraft.server.level.ServerPlayer)?.permissions()
                 ?.hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER) == true

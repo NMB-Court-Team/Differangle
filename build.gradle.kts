@@ -96,6 +96,26 @@ val studio = sourceSets.create("studio") {
     compileClasspath += sourceSets.main.get().output + sourceSets["client"].output + sourceSets["client"].compileClasspath
     runtimeClasspath += sourceSets.main.get().output + sourceSets["client"].output + sourceSets["client"].runtimeClasspath
 }
+if (System.getProperty("os.name").startsWith("Windows") && !providers.gradleProperty("withoutLoopback").isPresent) {
+    val nativeDir = layout.buildDirectory.dir("studio-native")
+    val helper = nativeDir.map { it.file("studio-audio.exe") }
+    val compileLoopback = tasks.register<Exec>("compileLoopback") {
+        inputs.dir("src/studio/native")
+        outputs.file(helper)
+        workingDir(nativeDir)
+        doFirst { nativeDir.get().asFile.mkdirs() }
+        commandLine("cmd.exe", "/d", "/c", file("src/studio/native/build.cmd").absolutePath)
+    }
+    tasks.named<ProcessResources>(studio.processResourcesTaskName) {
+        dependsOn(compileLoopback)
+        from(helper) { into("native/windows-x64") }
+    }
+}
+tasks.named<ProcessResources>(studio.processResourcesTaskName) {
+    val metadata = mapOf("version" to project.version, "minecraft_version" to project.property("minecraft_version"))
+    inputs.properties(metadata)
+    filesMatching("fabric.mod.json") { expand(metadata) }
+}
 val studioJar = tasks.register<Jar>("studioJar") {
     archiveBaseName.set("Differangle-Studio")
     from(studio.output)
