@@ -36,12 +36,27 @@ class Studio : ClientModInitializer {
             while (stopKey.consumeClick()) stop()
             tick(client)
         }
-        ClientPlayConnectionEvents.DISCONNECT.register { _, _ -> stop(notify = false) }
+        ClientPlayConnectionEvents.DISCONNECT.register { _, _ ->
+            stop(notify = false)
+            selections.clear()
+        }
         ClientLifecycleEvents.CLIENT_STOPPING.register { stop(notify = false); saveSettings() }
         Runtime.getRuntime().addShutdownHook(Thread { capture?.close() })
     }
 
     companion object {
+        class Selection {
+            var source: Source? = null
+                set(value) {
+                    if (field != value) original = value is Source.Video && videoSound
+                    field = value
+                }
+            var original = false
+        }
+
+        private val selections = mutableMapOf<UUID, Selection>()
+        fun selection(screen: UUID) = selections.getOrPut(screen) { Selection() }
+
         private val logger = LoggerFactory.getLogger("Differangle")
         @Volatile var capture: Capture? = null
             private set
@@ -49,6 +64,9 @@ class Studio : ClientModInitializer {
         private lateinit var base: LivePacket
         private var ticks = 0
         var device: Mixer.Info? = null
+            private set
+        var micEnabled = false
+        var videoSound = true
         var originalLevel = 100
         var micLevel = 100
         var quality = LiveQuality.STANDARD
@@ -66,7 +84,14 @@ class Studio : ClientModInitializer {
                 quality = LiveQuality.entries.firstOrNull { it.name == values.getProperty("quality") } ?: LiveQuality.STANDARD
                 originalLevel = values.getProperty("original")?.toIntOrNull()?.coerceIn(0, 200) ?: 100
                 micLevel = values.getProperty("mic")?.toIntOrNull()?.coerceIn(0, 200) ?: 100
-                device = devices().firstOrNull { it.name == values.getProperty("device") }
+                videoSound = values.getProperty("videoSound")?.toBooleanStrictOrNull() ?: true
+                val savedDevice = values.getProperty("device")
+                device = savedDevice?.let { name -> devices().firstOrNull { it.name == name } }
+                if (savedDevice != null && device == null) {
+                    message = "未找到上次选择的麦克风，请重新选择输入设备"
+                } else {
+                    micEnabled = values.getProperty("micEnabled").toBoolean()
+                }
             }.onFailure { logger.warn("[studio] failed to load preferences", it) }
         }
 
@@ -76,6 +101,8 @@ class Studio : ClientModInitializer {
                 values.setProperty("quality", quality.name)
                 values.setProperty("original", originalLevel.toString())
                 values.setProperty("mic", micLevel.toString())
+                values.setProperty("micEnabled", micEnabled.toString())
+                values.setProperty("videoSound", videoSound.toString())
                 device?.let { values.setProperty("device", it.name) }
                 settings.parentFile.mkdirs()
                 settings.outputStream().use { values.store(it, null) }
@@ -107,9 +134,21 @@ class Studio : ClientModInitializer {
             ticks = 0
             base = LivePacket(entity.blockPos, entity.screenUuid, UUID.randomUUID(), false)
             LiveClient.publishing = base.session
+            LiveClient.publishingScreen = base.screen
             LiveClient.monitorOriginal = source is Source.Video
             target = entity
             capture = input
+        }
+
+        fun selectDevice(next: Mixer.Info?) {
+            val previous = device
+            if (previous == next) return
+            device = next
+            val input = capture ?: return
+            if (!input.micOn || switchMic(input, true)) return
+            device = previous
+            if (switchMic(input, true)) message = "无法切换麦克风，已恢复原设备"
+            else if (input.source == null) stop("麦克风不可用，直播已结束")
         }
 
         fun switchMic(input: Capture, enabled: Boolean): Boolean = try {
@@ -162,10 +201,18 @@ class Studio : ClientModInitializer {
 
         fun stop(reason: String = "直播已结束", notify: Boolean = true) {
             val input = capture ?: return
+            selection(base.screen).apply {
+                source = input.source
+                original = input.original
+            }
+            micEnabled = input.micOn
+            if (input.source is Source.Video) videoSound = input.original
             capture = null
             target = null
             LiveClient.publishing = null
+            LiveClient.publishingScreen = null
             input.close()
+            saveSettings()
             message = reason
             if (Minecraft.getInstance().connection != null) {
                 if (notify && ClientPlayNetworking.canSend(LivePacket.TYPE)) ClientPlayNetworking.send(base.stop())

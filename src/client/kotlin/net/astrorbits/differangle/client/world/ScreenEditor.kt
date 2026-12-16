@@ -1,6 +1,7 @@
 package net.astrorbits.differangle.client.world
 
 import net.astrorbits.differangle.client.DifferangleClient
+import net.astrorbits.differangle.client.media.LiveClient
 import net.astrorbits.differangle.media.AudioAttenuation
 import net.astrorbits.differangle.media.MediaConfig
 import net.astrorbits.differangle.media.MediaFit
@@ -18,10 +19,13 @@ import net.minecraft.server.permissions.Permissions
 import kotlin.math.roundToInt
 
 class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.translatable("differangle.screen.editor.title")) {
-    private enum class Page(val key: String) { SCREEN("screen"), TRANSFORM("transform"), MEDIA("media") }
+    private enum class Page(val key: String) { SCREEN("screen"), TRANSFORM("transform"), MEDIA("media"), SPEAKERS("speakers") }
 
     private var page = Page.SCREEN
     private val screenUuid = entity.screenUuid
+    private var live = false
+    private var speakerPage = 0
+    private var speakerCount = 0
     private val originalConfig = entity.config
     private var enabled = entity.config.enabled
     private var mirror = entity.config.mirror
@@ -59,16 +63,22 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
                 it.setResponder { text -> values[key] = text }
             })
         }
-        val studio = net.astrorbits.differangle.client.media.LiveClient.openStudio
-        val spacing = if (studio == null) 102 else 76
+        live = LiveClient.isLive(screenUuid)
+        val studio = LiveClient.openStudio
+        val sourceX = left + 96
+        addRenderableWidget(OptionButton(sourceX, 3, if (studio == null) 204 else 124, {
+            mediaLabel("source", text("source." + if (live) "local" else sourceType.serializedName))
+        }) { sourceType = sourceType.cycle(it) }).active = canEdit() && !live
         if (studio != null) addRenderableWidget(Button.builder(Component.literal("直播控制台")) {
             studio(entity, this)
-        }.bounds(left + 228, 23, 72, 20).build()).active = canEdit()
+        }.bounds(left + 224, 3, 76, 20).build()).active = canEdit()
+        speakerCount = entity.speakers.size
         Page.entries.forEachIndexed { index, tab ->
-            addRenderableWidget(Button.builder(Component.translatable("differangle.screen.editor.page.${tab.key}")) {
+            val caption = if (tab == Page.SPEAKERS) text("page.speakers", speakerCount) else text("page.${tab.key}")
+            addRenderableWidget(Button.builder(caption) {
                 page = tab
                 rebuildWidgets()
-            }.bounds(left + index * spacing, 23, spacing - 6, 20).build()).active = page != tab
+            }.bounds(left + index * 76, 26, 72, 20).build()).active = page != tab
         }
         when (page) {
             Page.SCREEN -> {
@@ -81,51 +91,56 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
                 listOf("x", "y", "z").forEachIndexed { index, key -> field(key, left + index * 102, 50, 96) }
                 listOf("pitch", "yaw", "roll").forEachIndexed { index, key -> field(key, left + index * 102, 85, 96) }
             }
+            Page.SPEAKERS -> {
+                speakerPage = speakerPage.coerceAtMost(lastSpeakerPage())
+                if (lastSpeakerPage() > 0) {
+                    addRenderableWidget(Button.builder(text("previous")) {
+                        speakerPage--
+                        rebuildWidgets()
+                    }.bounds(left, 168, 96, 20).build()).active = speakerPage > 0
+                    addRenderableWidget(Button.builder(text("next")) {
+                        speakerPage++
+                        rebuildWidgets()
+                    }.bounds(left + 204, 168, 96, 20).build()).active = speakerPage < lastSpeakerPage()
+                }
+            }
             Page.MEDIA -> {
-                field("url", left, 50, 300, MediaConfig.MAX_URL_LENGTH)
-                addRenderableWidget(Button.builder(mediaLabel("source", sourceType.serializedName)) {
-                    sourceType = MediaSourceType.entries[(sourceType.ordinal + 1) % MediaSourceType.entries.size]
-                    it.message = mediaLabel("source", sourceType.serializedName)
-                }.bounds(left, 83, 96, 20).build())
-                addRenderableWidget(Button.builder(mediaLabel("audio", audioEnabled)) {
+                addRenderableWidget(OptionButton(left, 60, 96, { mediaLabel("audio", state(audioEnabled)) }) {
                     audioEnabled = !audioEnabled
-                    it.message = mediaLabel("audio", audioEnabled)
-                }.bounds(left + 102, 83, 96, 20).build())
-                addRenderableWidget(Button.builder(mediaLabel("attenuation", attenuation.serializedName)) {
-                    attenuation = if (attenuation == AudioAttenuation.LINEAR) AudioAttenuation.NONE else AudioAttenuation.LINEAR
-                    it.message = mediaLabel("attenuation", attenuation.serializedName)
-                }.bounds(left + 204, 83, 96, 20).build())
-                addRenderableWidget(VolumeSlider(left, 119)).active = canEdit()
-                field("distance", left + 102, 108, 96)
-                field("maxHeight", left + 204, 108, 96)
-                playButton = addRenderableWidget(Button.builder(playbackLabel("play")) {
-                    control(if (sessionEnded() && !entity.config.media.finished) "restart" else "toggle")
-                }.bounds(left, 143, 96, 20).build())
-                restartButton = addRenderableWidget(Button.builder(playbackLabel("restart")) {
-                    control("restart")
-                }.bounds(left + 102, 143, 96, 20).build())
-                loopButton = addRenderableWidget(Button.builder(playbackLabel("loop.off")) {
-                    control("loop")
-                }.bounds(left + 204, 143, 96, 20).build())
-                timeline = addRenderableWidget(TimelineSlider(left, 167))
-                tick()
+                }).active = canEdit()
+                addRenderableWidget(OptionButton(left + 102, 60, 96, {
+                    mediaLabel("attenuation", text("attenuation.${attenuation.serializedName}"))
+                }) { attenuation = attenuation.cycle(it) }).active = canEdit()
+                field("distance", left + 204, 50, 96)
+                addRenderableWidget(VolumeSlider(left, 85)).active = canEdit()
+                addRenderableWidget(OptionButton(left + 204, 84, 96, ::fitLabel) {
+                    fit = fit.cycle(it)
+                }).active = canEdit()
+                if (live) {
+                    labels.add(Triple(text("live"), left, 121))
+                    labels.add(Triple(text("shared"), left, 139))
+                } else {
+                    field("url", left, 108, 198, MediaConfig.MAX_URL_LENGTH)
+                    field("maxHeight", left + 204, 108, 96)
+                    playButton = addRenderableWidget(Button.builder(playbackLabel("play")) {
+                        control(if (sessionEnded() && !entity.config.media.finished) "restart" else "toggle")
+                    }.bounds(left, 143, 96, 20).build())
+                    restartButton = addRenderableWidget(Button.builder(playbackLabel("restart")) {
+                        control("restart")
+                    }.bounds(left + 102, 143, 96, 20).build())
+                    loopButton = addRenderableWidget(OptionButton(left + 204, 143, 96, {
+                        playbackLabel(if (entity.config.media.loop) "loop.on" else "loop.off")
+                    }) { control("loop") })
+                    timeline = addRenderableWidget(TimelineSlider(left, 167))
+                    tick()
+                }
             }
         }
-        addRenderableWidget(Button.builder(enabledLabel()) {
-            enabled = !enabled
-            it.message = enabledLabel()
-        }.bounds(left, 198, 96, 20).build())
+        addRenderableWidget(OptionButton(left, 198, 96, ::enabledLabel) { enabled = !enabled }).active = canEdit()
         if (page == Page.SCREEN) {
-            addRenderableWidget(Button.builder(Component.translatable("differangle.screen.editor.mirror", mirror)) {
+            addRenderableWidget(OptionButton(left + 102, 198, 96, { text("mirror", state(mirror)) }) {
                 mirror = !mirror
-                it.message = Component.translatable("differangle.screen.editor.mirror", mirror)
-            }.bounds(left + 102, 198, 96, 20).build())
-        }
-        if (page == Page.MEDIA) {
-            addRenderableWidget(Button.builder(fitLabel()) {
-                fit = if (fit == MediaFit.STRETCH) MediaFit.FIT else MediaFit.STRETCH
-                it.message = fitLabel()
-            }.bounds(left + 102, 198, 96, 20).build()).active = canEdit()
+            }).active = canEdit()
         }
         addRenderableWidget(Button.builder(Component.translatable("differangle.screen.editor.apply")) { apply() }
             .bounds(left + 204, 198, 96, 20).build()).active = canEdit()
@@ -140,6 +155,10 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
     }
 
     override fun tick() {
+        if (live != LiveClient.isLive(screenUuid) || speakerCount != entity.speakers.size) {
+            rebuildWidgets()
+            return
+        }
         val slider = timeline ?: return
         val media = entity.config.media
         val matchesVideo = media.sourceType.isVideo && sourceType == media.sourceType &&
@@ -169,7 +188,7 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
     }
 
     private inner class VolumeSlider(x: Int, y: Int) :
-        AbstractSliderButton(x, y, 96, 18, Component.empty(), volume.toDouble() / MediaConfig.MAX_VOLUME) {
+        AbstractSliderButton(x, y, 198, 18, Component.empty(), volume.toDouble() / MediaConfig.MAX_VOLUME) {
         init { updateMessage() }
 
         override fun applyValue() {
@@ -252,9 +271,14 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
             fun i(k: String) = values.getValue(k).toInt()
             val binding = values.getValue("camera").trim()
             val media = playback.copy(
-                sourceType = sourceType, sourceUrl = if (sourceType == MediaSourceType.CAMERA) "" else values.getValue("url").trim(),
+                sourceType = if (live) playback.sourceType else sourceType,
+                sourceUrl = when {
+                    live -> playback.sourceUrl
+                    sourceType == MediaSourceType.CAMERA -> ""
+                    else -> values.getValue("url").trim()
+                },
                 audioEnabled = audioEnabled, volume = volume, attenuation = attenuation,
-                audibleDistance = f("distance"), maxVideoHeight = i("maxHeight"), fit = fit,
+                audibleDistance = f("distance"), maxVideoHeight = if (live) playback.maxVideoHeight else i("maxHeight"), fit = fit,
             )
             val config = ScreenConfig(
                 if (binding.isEmpty()) null else ScreenConfig.uuid(binding) ?: throw IllegalArgumentException("differangle.error.uuid"),
@@ -274,13 +298,44 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
     }
     override fun extractRenderState(graphics: GuiGraphicsExtractor,mouseX: Int,mouseY: Int,partial: Float) {
         graphics.fill(0,0,width,height,0xDD101418.toInt())
-        graphics.text(font, title, (width - font.width(title)) / 2, 8, 0xFFFFFFFF.toInt())
+        graphics.text(font, title, width / 2 - 150, 9, -1)
+        if (page == Page.SPEAKERS) drawSpeakers(graphics)
         labels.forEach { (text,x,y) -> graphics.text(font,text,x,y,0xFFD4DADF.toInt()) }
         super.extractRenderState(graphics,mouseX,mouseY,partial)
         error?.let { graphics.text(font, it, width / 2 - 150, 224, 0xFFFF7777.toInt()) }
     }
     override fun isPauseScreen() = false
 
+    private fun lastSpeakerPage() = (speakerCount - 1).coerceAtLeast(0) / SPEAKERS_PER_PAGE
+
+    private fun drawSpeakers(graphics: GuiGraphicsExtractor) {
+        val left = width / 2 - 150
+        if (speakerCount == 0) {
+            graphics.text(font, text("speakers.empty"), left, 60, 0xFFD4DADF.toInt())
+            return
+        }
+        graphics.text(font, text("speakers.position"), left, 54, 0xFFD4DADF.toInt())
+        graphics.text(font, text("speakers.channel"), left + 148, 54, 0xFFD4DADF.toInt())
+        graphics.text(font, text("speakers.status"), left + 220, 54, 0xFFD4DADF.toInt())
+        val start = speakerPage * SPEAKERS_PER_PAGE
+        for (row in 0 until SPEAKERS_PER_PAGE) {
+            val binding = entity.speakers.getOrNull(start + row) ?: break
+            val y = 71 + row * 16
+            val available = WorldClient.speakerAvailable(entity, binding)
+            val channel = Component.translatable("differangle.binding.channel.${binding.channel.id}")
+            graphics.text(font, binding.pos.toShortString(), left, y, -1)
+            graphics.text(font, channel, left + 148, y, -1)
+            graphics.text(font, text(if (available) "speakers.available" else "speakers.unavailable"),
+                left + 220, y, if (available) 0xFF68F5AD.toInt() else 0xFFFFBE72.toInt())
+        }
+        if (lastSpeakerPage() > 0) {
+            val count = "${speakerPage + 1} / ${lastSpeakerPage() + 1}"
+            graphics.text(font, count, (width - font.width(count)) / 2, 174, -1)
+        }
+    }
+
+    private fun text(key: String, vararg args: Any) = Component.translatable("differangle.screen.editor.$key", *args)
+    private fun state(on: Boolean) = Component.translatable(if (on) "options.on" else "options.off")
     private fun enabledLabel() = Component.translatable(if (enabled) "differangle.screen.editor.enabled.on" else "differangle.screen.editor.enabled.off")
 
     /** Controller and config checks throw translation keys; anything else is shown verbatim. */
@@ -290,6 +345,8 @@ class ScreenEditor(private val entity: ScreenBlockEntity) : Screen(Component.tra
         else Component.literal(message)
 
     companion object {
+        private const val SPEAKERS_PER_PAGE = 6
+
         /** The label component of one field, so the editor and its tests agree on a single source. */
         fun label(key: String): Component = Component.translatable("differangle.screen.editor.field.$key")
         fun mediaLabel(key: String, value: Any): Component = Component.translatable("differangle.screen.editor.media.$key", value)

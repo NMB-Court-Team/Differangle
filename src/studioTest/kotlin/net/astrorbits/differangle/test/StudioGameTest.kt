@@ -18,10 +18,29 @@ import net.astrorbits.differangle.world.SpeakerBlockEntity
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.minecraft.core.BlockPos
+import net.minecraft.client.gui.components.Button
+import net.minecraft.client.gui.components.EditBox
+import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.client.input.MouseButtonInfo
+import net.minecraft.network.chat.Component
+import org.lwjgl.glfw.GLFW
 import org.lwjgl.openal.AL10.*
 import java.io.File
 
 class StudioGameTest : FabricClientGameTest {
+    private fun source(key: String) = ScreenEditor.mediaLabel("source",
+        Component.translatable("differangle.screen.editor.source.$key"))
+
+    private fun rightClick(context: ClientGameTestContext, label: String) {
+        context.runOnClient<RuntimeException> { client ->
+            val screen = client.gui.screen()!!
+            val button = screen.children().filterIsInstance<Button>().single { it.message.string == label }
+            val event = MouseButtonEvent(button.x + 2.0, button.y + 2.0, MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_RIGHT, 0))
+            check(screen.mouseClicked(event, false))
+            screen.mouseReleased(event)
+        }
+    }
+
     override fun runTest(context: ClientGameTestContext) {
         val file = File("studio-test.mp4").absoluteFile
         check(ProcessBuilder(Capture.findFFmpeg().absolutePath, "-nostdin", "-v", "error", "-y",
@@ -51,8 +70,23 @@ class StudioGameTest : FabricClientGameTest {
                 client.gui.setScreen(ScreenEditor(entity))
                 entity.screenUuid.toString()
             }
+            rightClick(context, source("camera").string)
+            context.clickScreenButton(source("image").string)
+            context.clickScreenButton(Component.translatable("differangle.screen.editor.page.speakers", 1).string)
+            context.waitTicks(2)
+            context.takeScreenshot("screen-speakers")
+            context.runOnClient<RuntimeException> {
+                Studio.micEnabled = false
+                Studio.videoSound = true
+                Studio.selectDevice(null)
+                Studio.quality = LiveQuality.STANDARD
+            }
             context.clickScreenButton("直播控制台")
             context.waitForScreen(StudioScreen::class.java)
+            rightClick(context, "画质　640 × 360　20 FPS")
+            context.runOnClient<RuntimeException> { check(Studio.quality == LiveQuality.LOW) }
+            context.clickScreenButton("输入设备　系统默认")
+            context.clickScreenButton("系统默认")
             context.clickScreenButton("共享桌面")
             context.clickScreenButton("返回")
             context.runOnClient<RuntimeException> {
@@ -74,6 +108,21 @@ class StudioGameTest : FabricClientGameTest {
             }
             context.clickScreenButton("暂停视频")
             val progress = context.computeOnClient<Long, RuntimeException> { Studio.capture!!.fileTicks }
+            context.clickScreenButton("返回")
+            context.clickScreenButton(Component.translatable("differangle.screen.editor.page.media").string)
+            context.runOnClient<RuntimeException> { client ->
+                val editor = client.gui.screen()!!
+                check(!editor.children().filterIsInstance<Button>().single { it.message.string == source("local").string }.active)
+                editor.children().filterIsInstance<EditBox>().single().value = "48"
+            }
+            context.waitTicks(2)
+            context.takeScreenshot("screen-local")
+            context.clickScreenButton(Component.translatable("differangle.screen.editor.apply").string)
+            context.waitFor({ LiveClient.audioSource(id)?.let { alGetSourcef(it, AL_MAX_DISTANCE) == 48f } == true }, 80)
+            context.runOnClient<RuntimeException> { client ->
+                client.gui.setScreen(ScreenEditor(client.level!!.getBlockEntity(pos) as ScreenBlockEntity))
+            }
+            context.clickScreenButton("直播控制台")
             context.waitTicks(24)
             context.takeScreenshot("studio-paused")
             context.runOnClient<RuntimeException> {
@@ -95,15 +144,33 @@ class StudioGameTest : FabricClientGameTest {
             }
             context.waitTicks(12)
             context.takeScreenshot("studio-live")
-            context.runOnClient<RuntimeException> { Studio.stop() }
+            context.runOnClient<RuntimeException> { client ->
+                client.gui.setScreen(ScreenEditor(client.level!!.getBlockEntity(pos) as ScreenBlockEntity))
+            }
+            context.clickScreenButton("直播控制台")
+            rightClick(context, "视频原声　开")
+            context.clickScreenButton("结束直播")
             context.waitFor({ !LiveClient.hasVideo(id) && LiveClient.audioSource(id) == null }, 60)
+            context.clickScreenButton("返回")
+            context.runOnClient<RuntimeException> { client ->
+                check(client.gui.screen()!!.children().filterIsInstance<Button>().any { it.message == source("camera") && it.active })
+            }
+            context.clickScreenButton("直播控制台")
+            context.runOnClient<RuntimeException> { client ->
+                val console = client.gui.screen() as StudioScreen
+                check(console.source == Source.Video(file))
+                check(console.children().filterIsInstance<Button>().any { it.message.string == "视频原声　关" })
+                client.gui.setScreen(null)
+            }
+            println("STUDIO PASS: reverse options, input list, local source, shared distance and retained settings")
             println("STUDIO PASS: local video, server relay, texture, bound speaker and shutdown")
             val voice = LivePacket(pos, UUID.fromString(id), UUID.randomUUID(), false,
                 mic = ByteArray(LivePacket.STEREO / 2) { if (it % 2 == 0) 0 else (it / 100 % 2 * 8 - 4).toByte() })
             context.runOnClient<RuntimeException> { repeat(2) { ClientPlayNetworking.send(voice) } }
             context.waitFor({ LiveClient.audioSource(id)?.let { alGetSourcei(it, AL_SOURCE_STATE) == AL_PLAYING } == true }, 60)
+            context.runOnClient<RuntimeException> { check(LiveClient.isLive(voice.screen) && !LiveClient.hasVideo(id)) }
             context.runOnClient<RuntimeException> { ClientPlayNetworking.send(voice.stop()) }
-            context.waitFor({ LiveClient.audioSource(id) == null }, 60)
+            context.waitFor({ !LiveClient.isLive(voice.screen) && LiveClient.audioSource(id) == null }, 60)
             println("STUDIO PASS: synthetic microphone, speaker playback and release")
             context.runOnClient<RuntimeException> {
                 val window = Source.Window(GLFWNativeWin32.glfwGetWin32Window(it.window.handle()), "Minecraft")

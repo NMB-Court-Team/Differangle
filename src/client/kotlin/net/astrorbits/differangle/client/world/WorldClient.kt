@@ -52,11 +52,15 @@ object WorldClient {
         val screen = ScreenBlockEntity.clientLoaded.firstOrNull {
             it.level === level && !it.isRemoved && it.blockPos.x == x && it.blockPos.y == y && it.blockPos.z == z
         } ?: return emptyList()
-        return screen.speakers.map { binding ->
-            val speaker = level?.getBlockEntity(binding.pos) as? SpeakerBlockEntity
-            AudioEmitter(binding.pos.x + 0.5, binding.pos.y + 0.5, binding.pos.z + 0.5,
-                speaker?.speakerUuid == binding.uuid, binding.channel)
-        }
+        return emitters(screen)
+    }
+
+    fun speakerAvailable(screen: ScreenBlockEntity, binding: SpeakerBinding) =
+        (screen.level?.getBlockEntity(binding.pos) as? SpeakerBlockEntity)?.speakerUuid == binding.uuid
+
+    private fun emitters(screen: ScreenBlockEntity) = screen.speakers.map { binding ->
+        AudioEmitter(binding.pos.x + 0.5, binding.pos.y + 0.5, binding.pos.z + 0.5,
+            speakerAvailable(screen, binding), binding.channel)
     }
     fun initialize() {
         ClientPreAttackCallback.EVENT.register { _, player, clicks ->
@@ -160,11 +164,7 @@ object WorldClient {
         runtime.syncMedia(blocks.associate {
             it.screenUuid.toString() to MediaRequest(it.config.media,
                 it.blockPos.x + 0.5, it.blockPos.y + 0.5, it.blockPos.z + 0.5,
-                it.speakers.map { binding ->
-                    val speaker = level?.getBlockEntity(binding.pos) as? SpeakerBlockEntity
-                    AudioEmitter(binding.pos.x + 0.5, binding.pos.y + 0.5, binding.pos.z + 0.5,
-                        speaker?.speakerUuid == binding.uuid, binding.channel)
-                })
+                emitters(it))
         })
         if (client.player?.permissions()?.hasPermission(Permissions.COMMANDS_GAMEMASTER) == true) {
             val unmeasured = blocks.filter { it.config.media.sourceType.isVideo && it.config.media.durationMillis == 0L }

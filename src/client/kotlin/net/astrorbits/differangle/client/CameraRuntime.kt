@@ -253,7 +253,8 @@ class CameraRuntime : AutoCloseable {
         fun isMedia(screen: ScreenDefinition) = LiveClient.hasVideo(screen.id) || media.session(screen.id) is TextureMediaSession
         fun drawMedia(screen: ScreenDefinition, target: RenderTarget, compositor: CameraCompositor): Boolean {
             LiveClient.texture(screen.id)?.let { live ->
-                val surface = screen.fitAspect(live.getWidth(0).toFloat() / live.getHeight(0))
+                val surface = if (LiveClient.fit(screen.id) == MediaFit.FIT)
+                    screen.fitAspect(live.getWidth(0).toFloat() / live.getHeight(0)) else screen
                 compositor.surface(surface, origin, camera.viewRotationMatrix, target, live)
                 return true
             }

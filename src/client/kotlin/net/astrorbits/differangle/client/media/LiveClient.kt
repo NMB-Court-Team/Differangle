@@ -5,6 +5,7 @@ import net.astrorbits.differangle.client.world.WorldClient
 import net.astrorbits.differangle.media.LivePacket
 import net.astrorbits.differangle.media.LiveFrameAssembler
 import net.astrorbits.differangle.media.LiveQuality
+import net.astrorbits.differangle.media.MediaFit
 import net.astrorbits.differangle.media.MediaRequest
 import net.astrorbits.differangle.world.ScreenBlockEntity
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
@@ -24,6 +25,7 @@ import javax.imageio.stream.MemoryCacheImageInputStream
 object LiveClient {
     var openStudio: ((ScreenBlockEntity, Screen) -> Unit)? = null
     var publishing: UUID? = null
+    var publishingScreen: UUID? = null
     var monitorOriginal = true
     var rejected: ((UUID) -> Unit)? = null
     private val streams = mutableMapOf<String, Stream>()
@@ -61,7 +63,9 @@ object LiveClient {
         }
     }
 
+    fun isLive(screen: UUID) = screen == publishingScreen || streams.containsKey(screen.toString())
     fun hasVideo(id: String) = streams[id]?.texture != null
+    fun fit(id: String) = streams[id]?.fit
     fun texture(id: String) = streams[id]?.texture?.textureView
     fun audioSource(id: String) = streams[id]?.output?.engine?.source()
     fun stopAudio() { streams.values.forEach { it.stopAudio() } }
@@ -74,6 +78,7 @@ object LiveClient {
         private val localPublisher = session == publishing
         var lastPacket = System.nanoTime()
         var texture: DynamicTexture? = null
+        var fit = MediaFit.STRETCH
         private val assembler = LiveFrameAssembler()
         private var decoding: CompletableFuture<Frame?>? = null
         private val pcm = ByteBuffer.allocateDirect(LivePacket.STEREO).order(ByteOrder.LITTLE_ENDIAN)
@@ -97,6 +102,7 @@ object LiveClient {
         }
 
         fun tick(request: MediaRequest) {
+            fit = request.config.fit
             decoding?.takeIf { it.isDone }?.let { job ->
                 decoding = null
                 job.join()?.let { (quality, pixels) ->

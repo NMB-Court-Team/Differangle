@@ -3,7 +3,8 @@ package net.astrorbits.differangle.studio
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.User32
-import net.astrorbits.differangle.media.LiveQuality
+import net.astrorbits.differangle.client.world.OptionButton
+import net.astrorbits.differangle.client.world.cycle
 import net.astrorbits.differangle.world.ScreenBlockEntity
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.AbstractSliderButton
@@ -16,15 +17,16 @@ import kotlin.math.roundToInt
 
 class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Screen) :
     Screen(Component.literal("直播控制台")) {
-    var source: Source? = null
+    private val selection = Studio.selection(entity.screenUuid)
+    var source: Source?
+        get() = selection.source
         set(value) {
-            field = value
-            original = value is Source.Video
+            selection.source = value
             if (width > 0) rebuildWidgets()
         }
-    private var mic = false
-    private var original = false
-    private var choices: List<Pair<String, Source>>? = null
+    private data class Choice(val name: String, val select: () -> Unit)
+    private var choices: List<Choice>? = null
+    private var choiceTitle = ""
     private var page = 0
     private var running = false
     private var sendingSound = false
@@ -35,14 +37,20 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
         running = input != null
         sendingSound = input?.original == true
         fun button(text: String, x: Int, y: Int, w: Int, enabled: Boolean = true, action: () -> Unit) {
-            addRenderableWidget(Button.builder(Component.literal(font.plainSubstrByWidth(text, w - 8))) {
+            addRenderableWidget(Button.builder(Component.literal(text)) {
                 action()
                 if (minecraft.gui.screen() === this) rebuildWidgets()
             }.bounds(left + x, y, w, 20).build()).active = enabled
         }
+        fun toggle(text: String, y: Int, enabled: Boolean = true, action: () -> Unit) {
+            addRenderableWidget(OptionButton(left, y, 96, { Component.literal(text) }) {
+                action()
+                rebuildWidgets()
+            }).active = enabled
+        }
         choices?.let { list ->
-            list.drop(page * 6).take(6).forEachIndexed { i, (name, selected) ->
-                button(name, 0, 43 + i * 23, 300) { choices = null; source = selected }
+            list.drop(page * 6).take(6).forEachIndexed { i, (name, select) ->
+                button(name, 0, 43 + i * 23, 300) { choices = null; select() }
             }
             button("上一页", 0, 192, 96, page > 0) { page-- }
             button("返回", 102, 192, 96) { choices = null }
@@ -52,48 +60,62 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
         button("选择视频", 0, 42, 72, !running) {
             TinyFileDialogs.tinyfd_openFileDialog("选择本地视频", "", null, null, false)?.let {
                 val file = File(it)
-                if (file.isFile) source = Source.Video(file)
+                if (file.isFile) selection.source = Source.Video(file)
             }
         }
         button("共享桌面", 76, 42, 72, !running) {
             page = 0
+            choiceTitle = "选择要共享的内容"
             choices = buildList {
                 User32.INSTANCE.EnumDisplayMonitors(null, null, { monitor, _, rect, _ ->
                     val label = "显示器 ${size + 1}　${rect.right - rect.left} × ${rect.bottom - rect.top}　位置 (${rect.left}, ${rect.top})"
-                    add(label to Source.Desktop(Pointer.nativeValue(monitor.pointer), label))
+                    val desktop = Source.Desktop(Pointer.nativeValue(monitor.pointer), label)
+                    add(Choice(label) { selection.source = desktop })
                     1
                 }, null)
             }
         }
         button("选择窗口", 152, 42, 72, !running) {
             page = 0
+            choiceTitle = "选择要共享的内容"
             choices = buildList {
                 User32.INSTANCE.EnumWindows({ hwnd, _ ->
                     if (User32.INSTANCE.IsWindowVisible(hwnd)) {
                         val name = CharArray(512)
                         User32.INSTANCE.GetWindowText(hwnd, name, name.size)
                         val title = Native.toString(name)
-                        if (title.isNotBlank()) add(title to Source.Window(Pointer.nativeValue(hwnd.pointer), title))
+                        if (title.isNotBlank()) {
+                            val window = Source.Window(Pointer.nativeValue(hwnd.pointer), title)
+                            add(Choice(title) { selection.source = window })
+                        }
                     }
                     true
                 }, null)
             }
         }
-        button("仅麦克风", 228, 42, 72, !running) { source = null; mic = true }
+        button("仅麦克风", 228, 42, 72, !running) { selection.source = null; Studio.micEnabled = true }
         val current = if (input != null) input.source else source
         val video = current is Source.Video
-        val q = Studio.quality
-        button("画质　${q.width} × ${q.height}　${q.fps} FPS", 0, 67, 300, !running) {
-            Studio.quality = LiveQuality.entries[(q.ordinal + 1) % LiveQuality.entries.size]
+        addRenderableWidget(OptionButton(left, 67, 300, {
+            val q = Studio.quality
+            Component.literal("画质　${q.width} × ${q.height}　${q.fps} FPS")
+        }) { Studio.quality = Studio.quality.cycle(it) }).active = !running
+        button("输入设备　" + (Studio.device?.name ?: "系统默认"), 0, 95, 300) {
+            page = 0
+            choiceTitle = "当前输入设备　" + (Studio.device?.name ?: "系统默认")
+            choices = buildList {
+                add(Choice("系统默认") { Studio.selectDevice(null) })
+                Studio.devices().forEach { device ->
+                    add(Choice(device.name) { Studio.selectDevice(device) })
+                }
+            }
         }
-        button("输入设备　" + (Studio.device?.name ?: "系统默认"), 0, 95, 300, input?.micOn != true) {
-            val devices = Studio.devices()
-            Studio.device = devices.getOrNull(devices.indexOf(Studio.device) + 1)
-        }
-        button("麦克风" + state(input?.micOn ?: mic), 0, 120, 96) {
-            if (input == null) mic = !mic
-            else if (input.micOn && input.source == null) Studio.stop()
-            else Studio.switchMic(input, !input.micOn)
+        toggle("麦克风" + state(input?.micOn ?: Studio.micEnabled), 120) {
+            if (input == null) Studio.micEnabled = !Studio.micEnabled
+            else if (input.micOn && input.source == null) {
+                Studio.switchMic(input, false)
+                Studio.stop()
+            } else Studio.switchMic(input, !input.micOn)
         }
         addRenderableWidget(Level(left + 102, 120, Studio.micLevel) { Studio.micLevel = it })
         val ownWindow = current is Source.Window && current.pid == ProcessHandle.current().pid()
@@ -103,8 +125,11 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
             is Source.Window -> "应用声音"
             else -> "视频原声"
         }
-        button(soundLabel + state(input?.original ?: original), 0, 145, 96, allowSound) {
-            if (input == null) original = !original else Studio.switchSound(input, !input.original)
+        toggle(soundLabel + state(input?.original ?: selection.original), 145, allowSound) {
+            if (input == null) {
+                selection.original = !selection.original
+                if (video) Studio.videoSound = selection.original
+            } else Studio.switchSound(input, !input.original)
         }
         addRenderableWidget(Level(left + 102, 145, Studio.originalLevel) { Studio.originalLevel = it }).active = allowSound
         val pause = running && video
@@ -112,13 +137,7 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
             input.paused = !input.paused
         }
         button(if (running) "结束直播" else "开始直播", if (pause) 102 else 0, 183, if (pause) 96 else 198) {
-            if (running) Studio.stop() else {
-                Studio.start(entity, source, original, mic)
-                if (Studio.capture != null) {
-                    mic = false
-                    if (!video) original = false
-                }
-            }
+            if (running) Studio.stop() else Studio.start(entity, source, selection.original, Studio.micEnabled)
         }
         button("返回", 204, 183, 96) { onClose() }
     }
@@ -140,8 +159,8 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
         val left = width / 2 - 150
         fun text(value: String, y: Int, color: Int = 0xFFD4DADF.toInt()) =
             graphics.text(font, font.plainSubstrByWidth(value, 300), left, y, color)
-        text(if (running) "● 直播中" else "直播控制台", 9, if (running) 0xFF68F5AD.toInt() else -1)
-        if (choices != null) text(if (choices.isNullOrEmpty()) "没有可用来源" else "选择要共享的内容", 26)
+        text(if (running) "● 直播中　来源：本地" else "直播控制台", 9, if (running) 0xFF68F5AD.toInt() else -1)
+        if (choices != null) text(if (choices.isNullOrEmpty()) "没有可用来源" else choiceTitle, 26)
         else {
             val current = if (running) Studio.capture?.source else source
             text(when (current) {
