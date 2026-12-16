@@ -4,6 +4,7 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.User32
 import net.astrorbits.differangle.client.world.OptionButton
+import net.astrorbits.differangle.client.world.WorldClient
 import net.astrorbits.differangle.client.world.cycle
 import net.astrorbits.differangle.world.ScreenBlockEntity
 import net.minecraft.client.gui.GuiGraphicsExtractor
@@ -30,12 +31,14 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
     private var page = 0
     private var running = false
     private var sendingSound = false
+    private var audioStatus = ""
 
     override fun init() {
         val left = width / 2 - 150
         val input = Studio.capture
         running = input != null
         sendingSound = input?.original == true
+        audioStatus = audioStatus(input)
         fun button(text: String, x: Int, y: Int, w: Int, enabled: Boolean = true, action: () -> Unit) {
             addRenderableWidget(Button.builder(Component.literal(text)) {
                 action()
@@ -117,7 +120,7 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
                 Studio.stop()
             } else Studio.switchMic(input, !input.micOn)
         }
-        addRenderableWidget(Level(left + 102, 120, Studio.micLevel) { Studio.micLevel = it })
+        addRenderableWidget(Level(left + 102, 120, Studio.micLevel, MicrophoneGain.MAX_PERCENT) { Studio.micLevel = it })
         val ownWindow = current is Source.Window && current.pid == ProcessHandle.current().pid()
         val allowSound = video || current != null && !ownWindow && WindowsAudio.available
         val soundLabel = when (current) {
@@ -142,15 +145,29 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
         button("返回", 204, 183, 96) { onClose() }
     }
 
-    private class Level(x: Int, y: Int, initial: Int, val change: (Int) -> Unit) :
-        AbstractSliderButton(x, y, 198, 20, Component.empty(), initial / 200.0) {
+    private class Level(x: Int, y: Int, initial: Int, val maximum: Int = 200, val change: (Int) -> Unit) :
+        AbstractSliderButton(x, y, 198, 20, Component.empty(), initial.toDouble() / maximum) {
         init { updateMessage() }
-        override fun applyValue() = change((value * 200).roundToInt())
-        override fun updateMessage() { message = Component.literal("音量　${(value * 200).roundToInt()}%") }
+        override fun applyValue() = change((value * maximum).roundToInt())
+        override fun updateMessage() { message = Component.literal("音量　${(value * maximum).roundToInt()}%") }
+    }
+
+    private fun audioStatus(input: Capture?): String {
+        val screen = Studio.target ?: entity
+        val media = screen.config.media
+        val speakers = screen.speakers
+        val route = if (speakers.isEmpty()) "基座发声" else {
+            val available = speakers.count { WorldClient.speakerAvailable(screen, it) }
+            "音响 $available/${speakers.size} 本机可用"
+        }
+        val volume = if (media.audioEnabled) "屏幕音量 ${(media.volume * 100).roundToInt()}%" else "屏幕已静音"
+        val mic = if (input?.micOn == true) "　麦克风发送 ${input.micLevelDb?.let { "$it dBFS" } ?: "静音"}" else ""
+        return "$route　$volume$mic"
     }
 
     private fun state(enabled: Boolean) = if (enabled) "　开" else "　关"
     override fun tick() {
+        audioStatus = audioStatus(Studio.capture)
         if (running != (Studio.capture != null) || sendingSound != (Studio.capture?.original == true)) rebuildWidgets()
     }
 
@@ -183,7 +200,8 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
                 current is Source.Video -> "暂停视频时仍可使用麦克风"
                 else -> "主播不会听到自己的麦克风回放"
             }, 170)
-            text(Studio.message, 211, 0xFFFFBE72.toInt())
+            text(audioStatus, 209)
+            text(Studio.message, 223, 0xFFFFBE72.toInt())
         }
         super.extractRenderState(graphics, mouseX, mouseY, partial)
     }

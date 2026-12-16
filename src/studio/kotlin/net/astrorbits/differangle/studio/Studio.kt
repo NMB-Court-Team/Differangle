@@ -60,7 +60,8 @@ class Studio : ClientModInitializer {
         private val logger = LoggerFactory.getLogger("Differangle")
         @Volatile var capture: Capture? = null
             private set
-        private var target: ScreenBlockEntity? = null
+        internal var target: ScreenBlockEntity? = null
+            private set
         private lateinit var base: LivePacket
         private var ticks = 0
         var device: Mixer.Info? = null
@@ -83,7 +84,7 @@ class Studio : ClientModInitializer {
                 val values = Properties().apply { settings.inputStream().use { load(it) } }
                 quality = LiveQuality.entries.firstOrNull { it.name == values.getProperty("quality") } ?: LiveQuality.STANDARD
                 originalLevel = values.getProperty("original")?.toIntOrNull()?.coerceIn(0, 200) ?: 100
-                micLevel = values.getProperty("mic")?.toIntOrNull()?.coerceIn(0, 200) ?: 100
+                micLevel = values.getProperty("mic")?.toIntOrNull()?.coerceIn(0, MicrophoneGain.MAX_PERCENT) ?: 100
                 videoSound = values.getProperty("videoSound")?.toBooleanStrictOrNull() ?: true
                 val savedDevice = values.getProperty("device")
                 device = savedDevice?.let { name -> devices().firstOrNull { it.name == name } }

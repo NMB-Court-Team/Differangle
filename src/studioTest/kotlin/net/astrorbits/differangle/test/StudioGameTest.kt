@@ -4,10 +4,12 @@ import net.astrorbits.differangle.client.media.LiveClient
 import net.astrorbits.differangle.media.LiveQuality
 import net.astrorbits.differangle.client.world.ScreenEditor
 import net.astrorbits.differangle.media.LivePacket
+import net.astrorbits.differangle.media.SpeakerChannel
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking
 import org.lwjgl.glfw.GLFWNativeWin32
 import java.util.UUID
 import net.astrorbits.differangle.studio.Capture
+import net.astrorbits.differangle.studio.MicrophoneGain
 import net.astrorbits.differangle.studio.Source
 import net.astrorbits.differangle.studio.Studio
 import net.astrorbits.differangle.studio.StudioScreen
@@ -26,8 +28,80 @@ import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
 import org.lwjgl.openal.AL10.*
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.*
 
 class StudioGameTest : FabricClientGameTest {
+    private fun tone(hz: Int, amplitude: Int, channels: Int = 1): ByteArray {
+        val pcm = ByteBuffer.allocate(LivePacket.STEREO / 2 * channels).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(LivePacket.STEREO / 4) { frame ->
+            val sample = (sin(2 * PI * hz * frame / 48000) * amplitude).roundToInt().toShort()
+            repeat(channels) { pcm.putShort(sample) }
+        }
+        return pcm.array()
+    }
+
+    private fun verifyMicGain(): ByteArray {
+        val gain = MicrophoneGain()
+        val quiet = tone(600, 1024)
+        check(gain.process(quiet.copyOf(), 0).isEmpty())
+        val floor = tone(600, 100)
+        check(gain.process(floor.copyOf(), 100).contentEquals(floor))
+        repeat(20) { gain.process(quiet.copyOf(), 100) }
+        val voice = gain.process(quiet.copyOf(), 100)
+        check(gain.levelDb == -18)
+        check(ByteBuffer.wrap(voice).order(ByteOrder.LITTLE_ENDIAN).getShort(40).toInt() in 5780..5800)
+        gain.process(quiet.copyOf(), 50)
+        check(gain.levelDb == -24)
+        val loud = gain.process(tone(600, 32767), MicrophoneGain.MAX_PERCENT)
+        val pcm = ByteBuffer.wrap(loud).order(ByteOrder.LITTLE_ENDIAN)
+        check(pcm.getShort(40) in 30000..32766 && pcm.getShort(120) in -32766..-30000)
+        println("[studio] verified microphone gain from -33 to -18 dBFS, manual volume, mute and peak limiting")
+        return voice
+    }
+
+    // 分别测量测试进程回放的原声和话筒测试音，排除其它频率的游戏声音。
+    private fun amplitude(data: ByteArray, hz: Int): Double {
+        val pcm = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+        var real = 0.0
+        var imaginary = 0.0
+        repeat(data.size / 4) { frame ->
+            val sample = pcm.short + pcm.short
+            val angle = 2 * PI * hz * frame / 48000
+            real += sample * cos(angle)
+            imaginary += sample * sin(angle)
+        }
+        return hypot(real, imaginary) * 4 / data.size
+    }
+
+    private fun checkMix(context: ClientGameTestContext, voice: LivePacket) {
+        val mixed = LivePacket(voice.pos, voice.screen, voice.session, false, sound = tone(400, 5793, 2), mic = voice.mic)
+        WindowsAudio(ProcessHandle.current().pid(), false).use { audio ->
+            val ratios = mutableListOf<Double>()
+            context.waitFor({
+                check(!audio.failed) { "Application loopback failed" }
+                ClientPlayNetworking.send(mixed)
+                audio.poll()?.let { frame ->
+                    val original = amplitude(frame, 400)
+                    if (original > 100) ratios += amplitude(frame, 600) / original
+                }
+                ratios.size >= 7
+            }, 120)
+            val ratio = ratios.sorted()[ratios.size / 2]
+            check(ratio in 0.8..1.2) { "Unexpected microphone to original amplitude ratio: $ratio" }
+            println("[studio] measured microphone to original amplitude ratio $ratio")
+        }
+    }
+
+    private fun atSpeaker(id: String, x: Float, gain: Float): Boolean {
+        val source = LiveClient.audioSource(id) ?: return false
+        val xyz = FloatArray(3)
+        alGetSourcefv(source, AL_POSITION, xyz)
+        return xyz.contentEquals(floatArrayOf(x, -58.5f, 3.5f)) && alGetSourcef(source, AL_GAIN) == gain &&
+            alGetSourcef(source, AL_MAX_DISTANCE) == 48f && alGetSourcei(source, AL_SOURCE_RELATIVE) == AL_FALSE
+    }
+
     private fun source(key: String) = ScreenEditor.mediaLabel("source",
         Component.translatable("differangle.screen.editor.source.$key"))
 
@@ -164,11 +238,32 @@ class StudioGameTest : FabricClientGameTest {
             }
             println("STUDIO PASS: reverse options, input list, local source, shared distance and retained settings")
             println("STUDIO PASS: local video, server relay, texture, bound speaker and shutdown")
-            val voice = LivePacket(pos, UUID.fromString(id), UUID.randomUUID(), false,
-                mic = ByteArray(LivePacket.STEREO / 2) { if (it % 2 == 0) 0 else (it / 100 % 2 * 8 - 4).toByte() })
+            val voice = LivePacket(pos, UUID.fromString(id), UUID.randomUUID(), false, mic = verifyMicGain())
             context.runOnClient<RuntimeException> { repeat(2) { ClientPlayNetworking.send(voice) } }
             context.waitFor({ LiveClient.audioSource(id)?.let { alGetSourcei(it, AL_SOURCE_STATE) == AL_PLAYING } == true }, 60)
-            context.runOnClient<RuntimeException> { check(LiveClient.isLive(voice.screen) && !LiveClient.hasVideo(id)) }
+            context.runOnClient<RuntimeException> {
+                check(LiveClient.isLive(voice.screen) && !LiveClient.hasVideo(id))
+                check(atSpeaker(id, -1.5f, 1f))
+            }
+            world.server.runCommand("setblock 2 -59 3 differangle:speaker")
+            world.server.runOnServer<RuntimeException> { server ->
+                val level = server.overworld()
+                val screen = level.getBlockEntity(pos) as ScreenBlockEntity
+                val speaker = level.getBlockEntity(BlockPos(2, -59, 3)) as SpeakerBlockEntity
+                screen.bindSpeakers(listOf(SpeakerBinding(speaker.speakerUuid, speaker.blockPos, SpeakerChannel.RIGHT)))
+                screen.configure(screen.config.copy(media = screen.config.media.copy(volume = 0.75f)))
+            }
+            context.waitFor({
+                ClientPlayNetworking.send(voice)
+                atSpeaker(id, 2.5f, 0.75f) && alGetSourcei(LiveClient.audioSource(id)!!, AL_SOURCE_STATE) == AL_PLAYING
+            }, 60)
+            if (WindowsAudio.available) checkMix(context, voice)
+            world.server.runCommand("setblock 2 -59 3 air")
+            context.waitFor({
+                ClientPlayNetworking.send(voice)
+                LiveClient.audioSource(id)?.let { alGetSourcef(it, AL_GAIN) == 0f } == true
+            }, 60)
+            println("[studio] verified microphone at x=-1.5, rebound right channel at x=2.5, range 48, mute after removal")
             context.runOnClient<RuntimeException> { ClientPlayNetworking.send(voice.stop()) }
             context.waitFor({ !LiveClient.isLive(voice.screen) && LiveClient.audioSource(id) == null }, 60)
             println("STUDIO PASS: synthetic microphone, speaker playback and release")

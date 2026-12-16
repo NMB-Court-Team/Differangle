@@ -26,6 +26,8 @@ class Capture(val source: Source?, val quality: LiveQuality, original: Boolean) 
     private val frames = ArrayBlockingQueue<ByteArray>(3)
     private val sound = ArrayBlockingQueue<ByteArray>(4)
     private val voice = ArrayBlockingQueue<ByteArray>(3)
+    private var microphoneGain = MicrophoneGain()
+    val micLevelDb get() = microphoneGain.levelDb
     private val processes = mutableListOf<Process>()
     @Volatile private var line: TargetDataLine? = null
     @Volatile private var videoDone = false
@@ -131,6 +133,7 @@ class Capture(val source: Source?, val quality: LiveQuality, original: Boolean) 
         line = null
         old?.close()
         voice.clear()
+        microphoneGain = MicrophoneGain()
         if (!enabled) return
         val format = AudioFormat(48000f, 16, 1, true, false)
         val input = if (device == null) AudioSystem.getTargetDataLine(format) else AudioSystem.getTargetDataLine(format, device)
@@ -212,7 +215,7 @@ class Capture(val source: Source?, val quality: LiveQuality, original: Boolean) 
         }
         val voiceData = if (micOn) voice.poll() else null
         return LivePacket(base.pos, base.screen, base.session, false, video ?: byteArrayOf(),
-            scalePcm(audio, if (original) originalLevel else 0), scalePcm(voiceData, micLevel))
+            scalePcm(audio, if (original) originalLevel else 0), microphoneGain.process(voiceData, micLevel))
     }
 
     override fun close() {
