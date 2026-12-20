@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
  * 每条播放会话各用一个实例，在喂音源的线程上顺序调用。重采样要用到上一块的最后一帧和不足一格的余量，
  * 这两样留在实例里带给下一块。几条会话共用一个实例时，它们会互相覆盖这份状态，块边界会出现跳变。
  */
-internal class PcmNormalizer {
+class PcmNormalizer {
 
     /** 上一块的采样率，赫兹；0 表示还没收到过采样。采样率变了，余量就从头算。 */
     private var sourceRate = 0

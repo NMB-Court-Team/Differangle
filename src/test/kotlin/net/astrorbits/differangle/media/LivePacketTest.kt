@@ -46,9 +46,52 @@ class LivePacketTest {
         assertNull(assembler.accept(parts[0]))
         assertNull(assembler.accept(parts[2]))
         assertNull(assembler.accept(parts[3]))
-        assertArrayEquals(bytes, parts.mapNotNull(assembler::accept).single())
+        val delivered = parts.mapNotNull(assembler::accept).single()
+        assertArrayEquals(bytes, delivered.video)
+        assertArrayEquals(packet.sound, delivered.sound)
+        assertTrue(delivered.validDelivery())
+        assertFalse(delivered.valid())
         assertFalse(LivePacket(BlockPos.ZERO, id, id, false, byteArrayOf(0), part = 0, count = 2).valid())
         assertFalse(LivePacket(BlockPos.ZERO, id, id, false, byteArrayOf(0), part = 1, count = 1).valid())
+    }
+
+    @Test
+    fun completeFrameFitsClientboundCodecAndStaysOutOfServerboundCodec() {
+        val id = UUID.randomUUID()
+        val full = LivePacket(BlockPos.ZERO, id, id, false, ByteArray(LivePacket.MAX_VIDEO) { it.toByte() },
+            ByteArray(LivePacket.STEREO), ByteArray(LivePacket.STEREO / 2))
+        val assembler = LiveFrameAssembler()
+        val complete = full.split().mapNotNull(assembler::accept).single()
+        val buffer = RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY)
+        try {
+            LivePacket.DELIVERY.encode(buffer, complete)
+            assertTrue(buffer.readableBytes() < 1048576)
+            val decoded = LivePacket.DELIVERY.decode(buffer)
+            assertTrue(decoded.validDelivery())
+            assertFalse(decoded.valid())
+            assertArrayEquals(full.video, decoded.video)
+            assertArrayEquals(full.sound, decoded.sound)
+            assertArrayEquals(full.mic, decoded.mic)
+        } finally {
+            buffer.release()
+        }
+    }
+
+    @Test
+    fun slowViewerKeepsAudioAndRecoversIndependently() {
+        val id = UUID.randomUUID()
+        val packet = LivePacket(BlockPos.ZERO, id, id, false, byteArrayOf(1), ByteArray(LivePacket.STEREO))
+        val slow = LiveDelivery()
+        repeat(4) { assertSame(packet, slow.reserve(packet)) }
+        repeat(4) {
+            val onlyAudio = slow.reserve(packet)!!
+            assertTrue(onlyAudio.video.isEmpty())
+            assertSame(packet.sound, onlyAudio.sound)
+        }
+        assertNull(slow.reserve(packet))
+        assertSame(packet, LiveDelivery().reserve(packet))
+        repeat(8) { slow.complete() }
+        assertSame(packet, slow.reserve(packet))
     }
 
     @Test

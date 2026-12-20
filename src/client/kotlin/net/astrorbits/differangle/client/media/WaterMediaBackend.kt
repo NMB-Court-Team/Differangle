@@ -47,7 +47,7 @@ class WaterMediaBackend : MediaBackend {
         @Volatile private var softwareDecodingConfigured = false
 
         @Synchronized
-        private fun ensureSoftwareDecoding() {
+        fun ensureSoftwareDecoding() {
             if (softwareDecodingConfigured) return
             softwareDecodingConfigured = true
             if (WaterMediaConfig.codecs.ffmpeg.hardwareAccel) {

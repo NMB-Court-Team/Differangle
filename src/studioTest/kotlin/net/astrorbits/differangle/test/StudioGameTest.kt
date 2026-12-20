@@ -1,6 +1,8 @@
 package net.astrorbits.differangle.test
 
 import net.astrorbits.differangle.client.media.LiveClient
+import net.astrorbits.differangle.DifferangleEvents
+import net.astrorbits.differangle.media.LiveRelay
 import net.astrorbits.differangle.media.LiveQuality
 import net.astrorbits.differangle.client.world.ScreenEditor
 import net.astrorbits.differangle.media.LivePacket
@@ -27,6 +29,9 @@ import net.minecraft.client.input.MouseButtonInfo
 import net.minecraft.network.chat.Component
 import org.lwjgl.glfw.GLFW
 import org.lwjgl.openal.AL10.*
+import org.watermedia.api.codecs.*
+import org.watermedia.api.util.PixelFormat
+import org.watermedia.api.util.SampleType
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -115,12 +120,102 @@ class StudioGameTest : FabricClientGameTest {
         }
     }
 
+    private fun measurePlayback(context: ClientGameTestContext, id: String, quality: LiveQuality) {
+        context.waitTicks(10)
+        fun sample() = context.computeOnClient<Triple<Int, Int, Long>, RuntimeException> {
+            val texture = checkNotNull(LiveClient.texture(id))
+            check(texture.getWidth(0) == quality.width && texture.getHeight(0) == quality.height)
+            val (received, presented) = checkNotNull(LiveClient.videoCounts(id))
+            Triple(received, presented, System.nanoTime())
+        }
+        val start = sample()
+        context.waitTicks(60)
+        val end = sample()
+        val seconds = (end.third - start.third) / 1e9
+        val received = end.first - start.first
+        val presented = end.second - start.second
+        println("[studio] measured ${quality.height}p over $seconds seconds: received=$received presented=$presented")
+        check(received > 60 && presented > 60) { "Insufficient video frames for high frame rate playback" }
+    }
+
+    private fun fullHdVideo(): File {
+        val file = File("studio-test-1080p.mp4").absoluteFile
+        val video = Encoder.Video(VideoCodec.H264, 1920, 1080, PixelFormat.BGRA, 30)
+        CodecsAPI.encoder(Container.MP4, file.toPath(), video, null).use { encoder ->
+            val pixels = ByteBuffer.allocateDirect(1920 * 1080 * 4).order(ByteOrder.LITTLE_ENDIAN)
+            val colors = pixels.asIntBuffer()
+            repeat(1080) { y ->
+                repeat(1920) { x ->
+                    val grid = if (x % 64 < 2 || y % 64 < 2) 0xffdfebfc.toInt() else
+                        0xff000080.toInt() or ((x / 8) shl 16) or ((y / 5) shl 8)
+                    colors.put(grid)
+                }
+            }
+            repeat(150) { frame ->
+                repeat(1080) { y ->
+                    repeat(12) { x -> colors.put(y * 1920 + frame * 12 + x, 0xff087dc0.toInt()) }
+                }
+                encoder.video(pixels.rewind(), frame * 1000000L / 30)
+            }
+        }
+        return file
+    }
+
+    private fun checkMp4(withAudio: Boolean) {
+        val file = File("studio-test-${if (withAudio) "aac" else "silent"}.mp4").absoluteFile
+        val video = Encoder.Video(VideoCodec.H264, 320, 240, PixelFormat.BGRA, 20)
+        val track = if (withAudio) Encoder.Audio(AudioCodec.AAC, 44100, 1, SampleType.S16) else null
+        CodecsAPI.encoder(Container.MP4, file.toPath(), video, track).use { encoder ->
+            val pixels = ByteBuffer.allocateDirect(320 * 240 * 4)
+            val pcm = ByteBuffer.allocateDirect(4410).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(2205) { pcm.putShort((4096 * sin(2 * PI * 400 * it / 44100)).roundToInt().toShort()) }
+            repeat(20) { tick ->
+                encoder.video(pixels.rewind(), tick * 50000L)
+                if (withAudio) encoder.audio(pcm.rewind())
+            }
+        }
+        val base = LivePacket(BlockPos.ZERO, UUID.randomUUID(), UUID.randomUUID(), false)
+        Capture(Source.Video(file), LiveQuality.STANDARD, true).use { capture ->
+            var frames = 0
+            var sounds = 0
+            val deadline = System.nanoTime() + 12_000_000_000L
+            while (!capture.ended) {
+                check(capture.problem == null && System.nanoTime() < deadline) { "MP4 decoding failed" }
+                val previous = capture.fileTicks
+                val packet = capture.next(base, 100, 100).single()
+                if (capture.fileTicks == previous) {
+                    Thread.sleep(2)
+                    continue
+                }
+                if (packet.video.isNotEmpty()) frames++
+                if (packet.sound.any { it != 0.toByte() }) sounds++
+            }
+            check(capture.hasAudioTrack == withAudio) { "Incorrect MP4 audio track status" }
+            check(frames == 20 && (if (withAudio) sounds in 19..22 else sounds == 0)) {
+                "Unexpected MP4 output: frames=$frames audio=$sounds"
+            }
+            println("[studio] decoded MP4 frames=$frames audio=$sounds")
+        }
+    }
+
     override fun runTest(context: ClientGameTestContext) {
-        val file = File("studio-test.mp4").absoluteFile
-        check(ProcessBuilder(Capture.findFFmpeg().absolutePath, "-nostdin", "-v", "error", "-y",
-            "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i",
-            "sine=frequency=400:sample_rate=48000", "-t", "10", "-c:v", "mpeg4", "-c:a", "aac",
-            file.path).inheritIO().start().waitFor() == 0)
+        checkMp4(true)
+        checkMp4(false)
+        val fullHd = fullHdVideo()
+        val file = File("studio-test.webm").absoluteFile
+        val video = Encoder.Video(VideoCodec.VP8, 320, 180, PixelFormat.BGRA, 30)
+        val audio = Encoder.Audio(AudioCodec.OPUS, 48000, 2, SampleType.S16)
+        CodecsAPI.encoder(Container.WEBM, file.toPath(), video, audio).use { encoder ->
+            val pixels = ByteBuffer.allocateDirect(320 * 180 * 4).order(ByteOrder.LITTLE_ENDIAN)
+            val pcm = ByteBuffer.allocateDirect(LivePacket.STEREO).put(tone(400, 4096, 2)).flip()
+            repeat(200) { tick ->
+                for (frame in (tick * 3 + 1) / 2 until ((tick + 1) * 3 + 1) / 2) {
+                    repeat(320 * 180) { i -> pixels.putInt(i * 4, if (i % 320 < frame) 0xff0099ff.toInt() else 0xffcc3333.toInt()) }
+                    encoder.video(pixels.rewind(), frame * 1000000L / 30)
+                }
+                encoder.audio(pcm.rewind())
+            }
+        }
         val pos = BlockPos(0, -59, 3)
         val samples = byteArrayOf(0, 64, 0, -64)
         check(Capture.scalePcm(samples, 200).contentEquals(byteArrayOf(-1, 127, 0, -128)))
@@ -130,7 +225,13 @@ class StudioGameTest : FabricClientGameTest {
             world.server.runCommand("tp @a 0.5 -60 0 0 2")
             world.server.runCommand("setblock 0 -59 3 differangle:screen_base[facing=north]")
             world.server.runCommand("setblock -2 -59 3 differangle:speaker")
+            val captured = java.util.concurrent.atomic.AtomicReference<LivePacket>()
+            val recorded = java.util.concurrent.atomic.AtomicInteger()
             world.server.runOnServer<RuntimeException> { server ->
+                DifferangleEvents.LIVE_FRAME.register { _, frame ->
+                    recorded.incrementAndGet()
+                    if (frame.video.isNotEmpty() && frame.sound.isNotEmpty()) captured.compareAndSet(null, frame)
+                }
                 server.playerList.op(server.playerList.players.single().nameAndId())
                 val level = server.overworld()
                 val screen = level.getBlockEntity(pos) as ScreenBlockEntity
@@ -174,6 +275,8 @@ class StudioGameTest : FabricClientGameTest {
             context.waitFor({ LiveClient.hasVideo(id) && LiveClient.audioSource(id)?.let {
                 alGetSourcei(it, AL_SOURCE_STATE) == AL_PLAYING
             } == true }, 160)
+            println("[studio] decoded local video and audio with WaterMedia")
+            measurePlayback(context, id, LiveQuality.HIGH)
             context.runOnClient<RuntimeException> {
                 val xyz = FloatArray(3)
                 alGetSourcefv(LiveClient.audioSource(id)!!, AL_POSITION, xyz)
@@ -238,7 +341,33 @@ class StudioGameTest : FabricClientGameTest {
             }
             println("STUDIO PASS: reverse options, input list, local source, shared distance and retained settings")
             println("STUDIO PASS: local video, server relay, texture, bound speaker and shutdown")
+            context.runOnClient<RuntimeException> {
+                Studio.quality = LiveQuality.FULL_HD
+                Studio.start(it.level!!.getBlockEntity(pos) as ScreenBlockEntity, Source.Video(fullHd), false, false)
+            }
+            context.waitFor({ LiveClient.hasVideo(id) }, 120)
+            measurePlayback(context, id, LiveQuality.FULL_HD)
+            context.takeScreenshot("studio-full-hd")
+            context.runOnClient<RuntimeException> { Studio.stop() }
+            context.waitFor({ !LiveClient.hasVideo(id) }, 60)
             val voice = LivePacket(pos, UUID.fromString(id), UUID.randomUUID(), false, mic = verifyMicGain())
+            val replay = UUID.randomUUID()
+            val before = recorded.get()
+            world.server.runOnServer<RuntimeException> { server ->
+                val frame = checkNotNull(captured.get())
+                check(frame.validDelivery())
+                repeat(3) {
+                    check(LiveRelay.replay(server.overworld(), pos, replay, false, frame.video, frame.sound, voice.mic))
+                }
+            }
+            context.waitFor({ LiveClient.hasVideo(id) && atSpeaker(id, -1.5f, 1f) &&
+                alGetSourcei(LiveClient.audioSource(id)!!, AL_SOURCE_STATE) == AL_PLAYING }, 80)
+            world.server.runOnServer<RuntimeException> { server ->
+                check(LiveRelay.replay(server.overworld(), pos, replay, true, byteArrayOf(), byteArrayOf(), byteArrayOf()))
+                check(recorded.get() == before) { "Replay triggered recording callbacks" }
+            }
+            context.waitFor({ !LiveClient.hasVideo(id) && LiveClient.audioSource(id) == null }, 60)
+            println("[studio] verified replay texture, bound speaker, cleanup and recording isolation")
             context.runOnClient<RuntimeException> { repeat(2) { ClientPlayNetworking.send(voice) } }
             context.waitFor({ LiveClient.audioSource(id)?.let { alGetSourcei(it, AL_SOURCE_STATE) == AL_PLAYING } == true }, 60)
             context.runOnClient<RuntimeException> {
@@ -272,7 +401,12 @@ class StudioGameTest : FabricClientGameTest {
                 Studio.quality = LiveQuality.STANDARD
                 Studio.start(it.level!!.getBlockEntity(pos) as ScreenBlockEntity, window, false, false)
             }
-            context.waitFor({ LiveClient.hasVideo(id) }, 180)
+            context.waitFor({ LiveClient.hasVideo(id) || Studio.capture == null }, 180)
+            if (context.computeOnClient<Boolean, RuntimeException> { Studio.capture == null }) {
+                check(Studio.message.startsWith("Windows 拒绝录屏")) { "Unexpected Windows capture failure" }
+                println("[studio] skipped window frames after Windows denied capture permission")
+                return@use
+            }
             context.waitTicks(10)
             context.takeScreenshot("studio-window")
             context.runOnClient<RuntimeException> { Studio.stop() }

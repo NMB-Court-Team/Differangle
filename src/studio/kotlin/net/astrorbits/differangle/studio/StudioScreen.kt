@@ -3,6 +3,7 @@ package net.astrorbits.differangle.studio
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.platform.win32.User32
+import net.astrorbits.differangle.client.media.LiveClient
 import net.astrorbits.differangle.client.world.OptionButton
 import net.astrorbits.differangle.client.world.WorldClient
 import net.astrorbits.differangle.client.world.cycle
@@ -32,6 +33,9 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
     private var running = false
     private var sendingSound = false
     private var audioStatus = ""
+    private var lastSample = System.nanoTime()
+    private var sample: Pair<Int, Int>? = null
+    private var frameRate = ""
 
     override fun init() {
         val left = width / 2 - 150
@@ -167,7 +171,22 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
 
     private fun state(enabled: Boolean) = if (enabled) "　开" else "　关"
     override fun tick() {
-        audioStatus = audioStatus(Studio.capture)
+        val input = Studio.capture
+        audioStatus = audioStatus(input)
+        val counts = if (input?.source != null && !input.paused)
+            Studio.target?.let { LiveClient.videoCounts(it.screenUuid.toString()) } else null
+        val now = System.nanoTime()
+        val elapsed = now - lastSample
+        val previous = sample
+        if (counts == null || previous == null || elapsed >= 1_000_000_000L) {
+            frameRate = if (counts == null || previous == null || counts.first < previous.first) "" else {
+                val receive = ((counts.first - previous.first) * 1e9 / elapsed).roundToInt()
+                val show = ((counts.second - previous.second) * 1e9 / elapsed).roundToInt()
+                "　本机接收 $receive　显示 $show FPS"
+            }
+            sample = counts
+            lastSample = now
+        }
         if (running != (Studio.capture != null) || sendingSound != (Studio.capture?.original == true)) rebuildWidgets()
     }
 
@@ -176,7 +195,7 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
         val left = width / 2 - 150
         fun text(value: String, y: Int, color: Int = 0xFFD4DADF.toInt()) =
             graphics.text(font, font.plainSubstrByWidth(value, 300), left, y, color)
-        text(if (running) "● 直播中　来源：本地" else "直播控制台", 9, if (running) 0xFF68F5AD.toInt() else -1)
+        text(if (running) "● 直播中　来源：本地$frameRate" else "直播控制台", 9, if (running) 0xFF68F5AD.toInt() else -1)
         if (choices != null) text(if (choices.isNullOrEmpty()) "没有可用来源" else choiceTitle, 26)
         else {
             val current = if (running) Studio.capture?.source else source
@@ -188,14 +207,19 @@ class StudioScreen(private val entity: ScreenBlockEntity, private val parent: Sc
             }, 26)
             val input = Studio.capture
             text(when {
-                (current is Source.Desktop || current is Source.Window) && !WindowsAudio.available -> "当前版本未包含 Windows 声音采集程序"
+                (current is Source.Desktop || current is Source.Window) && !WindowsAudio.available -> "当前版本未包含 Windows 画面和声音采集程序"
                 current is Source.Desktop -> "开启系统声音会分享除本游戏外的所有应用声音"
                 current is Source.Window && current.pid == ProcessHandle.current().pid() -> "共享本游戏时禁用应用声音，避免回声"
                 current is Source.Window -> "开启应用声音会分享该进程及子进程的声音"
                 current is Source.Video && input != null -> {
                     val seconds = input.fileTicks / 20
                     val state = if (input.paused) "视频已暂停" else "正在播放"
-                    "$state　${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+                    val track = when (input.hasAudioTrack) {
+                        true -> "有音轨"
+                        false -> "无可用音轨"
+                        null -> "正在读取音轨"
+                    }
+                    "$state　${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}　$track"
                 }
                 current is Source.Video -> "暂停视频时仍可使用麦克风"
                 else -> "主播不会听到自己的麦克风回放"

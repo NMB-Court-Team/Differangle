@@ -2,9 +2,11 @@
 
 ## 安装
 
-服务端和观众安装同版本的 Differangle 基础模组。主播在 Windows 上额外安装同版本的 Differangle Studio。直播声音需要客户端安装 [WaterMedia 和 Binaries](media-screens.md#watermedia-依赖与-bilibili-解析)。观众无需安装采集组件。
+服务端、主播和观众安装同版本的 Differangle 基础模组。主播在 Windows 上额外安装同版本的 Differangle Studio。播放直播声音和推送本地视频的客户端安装 [WaterMedia 3.0.6 和 WaterMedia Binaries 3.0.4](media-screens.md#watermedia-依赖与-bilibili-解析)。观众无需安装 Studio。
 
-主播把 `ffmpeg.exe` 放到游戏目录的 `config/differangle/studio/` 下，或加入系统 `PATH`。窗口和桌面采集需要支持 `gfxcapture` 的版本，测试使用 FFmpeg 8.1.1。仅开麦无需 FFmpeg。
+WaterMedia 使用 Binaries 提供的 FFmpeg 库解码本地视频和原声。窗口和桌面画面由 Studio 调用 Windows Graphics Capture 采集。主播和观众都无需安装 `ffmpeg.exe`。
+
+Windows 拒绝录屏时，在系统设置的“隐私和安全性”中检查截图和录屏权限。此权限只影响桌面和窗口画面。
 
 ## 开播
 
@@ -33,14 +35,28 @@ Studio 在本机 `config/differangle/studio.properties` 保存画质、输入设
 
 ## 传输限制
 
-每个主播同时使用一块屏幕，每块屏幕只接受一位主播。MC 服务端通过自定义包向跟踪基座区块的玩家转发 JPEG 画面和 PCM 音频。观众的声音受基座音量、距离衰减和游戏唱片机音量控制。
+基础模组随服务端启动直播转发，复用游戏连接，无需单独部署服务或开放额外端口。启动日志包含 `[studio] started live relay on the game connection`。直播协议为 `studio_frame_v3`，服务端、主播和观众需要同时更新。
 
-画质可选 384 × 216 或 640 × 360（最高 20 帧/秒），以及 1280 × 720（最高 10 帧/秒）。超出分片上限的画面会丢弃。连续超限时直播停止，控制台会提示降低画质。网络拥塞和游戏卡顿会影响播放，当前适合小规模联调。
+每个主播同时使用一块屏幕，每块屏幕只接受一位主播。服务端将主播上传的分片拼成完整画面，向跟踪基座区块的玩家转发 JPEG 画面和 PCM 音频。某个玩家的连接出现积压时，服务端先跳过该玩家的部分画面，积压严重时也会丢弃音频。服务端出口带宽需求随接收人数增加。
+
+画质可选 384 × 216 或 640 × 360（最高 20 帧/秒），以及 1280 × 720 或 1920 × 1080（最高 30 帧/秒）。首次使用默认 720p，已有设置保持不变。编码器根据画面大小调整 JPEG 压缩质量，连续超出传输上限时直播停止。
+
+直播控制台顶部显示主播本机每秒收到的画面数和更新纹理的次数。实际帧率受素材、游戏帧率、服务器运行速度和带宽限制。网络拥塞时可结束直播，降低画质后重新开播。
+
+有画面但无声时，先在主播控制台查看视频进度旁的音轨状态。“无可用音轨”表示 WaterMedia 没有找到可解码的原声，麦克风仍可使用。
+
+在观众端检查唱片机音量、屏幕声音开关和“音响”页。已绑定的音响全部不可用时，基座不会代替它们播放。主播端不回放麦克风、桌面或应用声音，以免产生回声。
 
 独立 WebRTC 转发服务、硬件视频编码和跨维度订阅尚未实现。
 
+## 录制接口
+
+服务端模组通过 `DifferangleEvents.LIVE_FRAME` 接收通过校验的完整帧和结束包。监听器在服务端主线程执行，帧内的字节数组只读，写盘交给后台线程。每个游戏刻可收到多帧，保存时需保留顺序。
+
+在服务端主线程调用 `LiveRelay.replay`，按维度和坐标向当前屏幕发送录像。每次重播为每块屏幕分配独立的会话 UUID，停止时用相同 UUID 发送空的结束包。已停用、未加载或正在直播的屏幕拒绝重播。重播不会触发录制事件。
+
 ## 构建与验证
 
-Windows 完整构建需要 Visual Studio C++ x64 工具和支持进程回环的 Windows SDK。运行 `.\gradlew.bat build` 后，`build/libs/` 包含基础模组和 Studio 扩展。只有 Studio 包含 Windows x64 声音采集程序。加 `-PwithoutLoopback` 可跳过原生编译，此时仍可使用视频原声和麦克风。
+Windows 完整构建需要支持 C++20 的 Visual Studio x64 工具和支持进程回环的 Windows SDK。运行 `.\gradlew.bat build` 后，`build/libs/` 包含基础模组和 Studio 扩展。Studio 包含 Windows x64 画面和声音采集程序。加 `-PwithoutLoopback` 可跳过原生编译，此时仅支持本地视频、视频原声和麦克风。
 
 用 `.\gradlew.bat runClient -Pstudio` 启动主播开发客户端。用 `.\gradlew.bat runClient -PcameraGameTest -PstudioTest` 在独立世界验证直播。测试使用合成音频，只捕捉测试游戏窗口和测试进程声音，不开启实体麦克风。截图保存在 `build/studio-gametest/screenshots/`。

@@ -98,7 +98,7 @@ val studio = sourceSets.create("studio") {
 }
 if (System.getProperty("os.name").startsWith("Windows") && !providers.gradleProperty("withoutLoopback").isPresent) {
     val nativeDir = layout.buildDirectory.dir("studio-native")
-    val helper = nativeDir.map { it.file("studio-audio.exe") }
+    val helper = nativeDir.map { it.file("studio-capture.exe") }
     val compileLoopback = tasks.register<Exec>("compileLoopback") {
         inputs.dir("src/studio/native")
         outputs.file(helper)

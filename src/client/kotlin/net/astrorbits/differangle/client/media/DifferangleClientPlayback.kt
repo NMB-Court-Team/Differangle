@@ -73,9 +73,11 @@ object DifferangleClientPlayback {
         return millis
     }
 
-    internal fun adjustGain(request: MediaRequest, proposedGain: Float): Float {
+    internal fun adjustGain(request: MediaRequest, proposedGain: Float, live: Boolean = false): Float {
         var gain = proposedGain
-        for (adjuster in gainAdjusters) gain = adjuster.adjustGain(request, gain)
+        for (adjuster in gainAdjusters) {
+            gain = if (live) adjuster.adjustLiveGain(request, gain) else adjuster.adjustGain(request, gain)
+        }
         return gain
     }
 
@@ -114,6 +116,9 @@ object DifferangleClientPlayback {
          * @return 「唱片机」音量这一项实际使用的值；最终音量是它再乘画面配置的音量。
          */
         fun adjustGain(request: MediaRequest, proposedGain: Float): Float
+
+        /** Studio 原声和麦克风不经过媒体音乐监听器，可单独调整。 */
+        fun adjustLiveGain(request: MediaRequest, proposedGain: Float): Float = adjustGain(request, proposedGain)
     }
 
     /** 回答一块画面的时间轴延后量。 */

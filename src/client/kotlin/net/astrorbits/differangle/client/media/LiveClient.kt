@@ -3,7 +3,6 @@ package net.astrorbits.differangle.client.media
 import com.mojang.blaze3d.platform.NativeImage
 import net.astrorbits.differangle.client.world.WorldClient
 import net.astrorbits.differangle.media.LivePacket
-import net.astrorbits.differangle.media.LiveFrameAssembler
 import net.astrorbits.differangle.media.LiveQuality
 import net.astrorbits.differangle.media.MediaFit
 import net.astrorbits.differangle.media.MediaRequest
@@ -13,8 +12,11 @@ import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.renderer.texture.DynamicTexture
+import net.minecraft.network.chat.Component
 import net.minecraft.sounds.SoundSource
 import org.slf4j.LoggerFactory
+import java.awt.image.BufferedImage
+import java.awt.image.DataBufferByte
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
@@ -34,7 +36,7 @@ object LiveClient {
 
     fun initialize() {
         ClientPlayNetworking.registerGlobalReceiver(LivePacket.TYPE) { packet, _ ->
-            if (!packet.valid()) return@registerGlobalReceiver
+            if (!packet.validDelivery()) return@registerGlobalReceiver
             val id = packet.screen.toString()
             val previous = streams[id]
             if (packet.end) {
@@ -63,6 +65,8 @@ object LiveClient {
         }
     }
 
+    fun present() = streams.values.forEach { it.present() }
+    fun videoCounts(id: String) = streams[id]?.let { it.received to it.presented }
     fun isLive(screen: UUID) = screen == publishingScreen || streams.containsKey(screen.toString())
     fun hasVideo(id: String) = streams[id]?.texture != null
     fun fit(id: String) = streams[id]?.fit
@@ -79,8 +83,11 @@ object LiveClient {
         var lastPacket = System.nanoTime()
         var texture: DynamicTexture? = null
         var fit = MediaFit.STRETCH
-        private val assembler = LiveFrameAssembler()
-        private var decoding: CompletableFuture<Frame?>? = null
+        var received = 0
+        var presented = 0
+        private var nextPresentation = 0L
+        private val decoding = ArrayDeque<CompletableFuture<Frame?>>()
+        private var reusable: IntArray? = null
         private val pcm = ByteBuffer.allocateDirect(LivePacket.STEREO).order(ByteOrder.LITTLE_ENDIAN)
         private val queue = ArrayDeque<LivePacket>()
         var output: SpatialAudioOutput? = null
@@ -90,9 +97,15 @@ object LiveClient {
 
         fun receive(packet: LivePacket) {
             lastPacket = System.nanoTime()
-            val frame = assembler.accept(packet)
-            if (frame != null && decoding == null) {
-                decoding = CompletableFuture.supplyAsync { runCatching { decode(frame) }.getOrNull() }
+            val frame = packet.video
+            if (frame.isNotEmpty()) {
+                received++
+                if (decoding.size >= 3 && decoding.first().isDone) reusable = decoding.removeFirst().join()?.pixels
+                if (decoding.size < 3) {
+                    val pixels = reusable
+                    reusable = null
+                    decoding.addLast(CompletableFuture.supplyAsync { runCatching { decode(frame, pixels) }.getOrNull() })
+                }
             }
             if (localPublisher && !monitorOriginal) return
             if (packet.sound.isNotEmpty() || packet.mic.isNotEmpty() && !localPublisher) {
@@ -101,25 +114,32 @@ object LiveClient {
             }
         }
 
+        fun present() {
+            val job = decoding.firstOrNull() ?: return
+            val now = System.nanoTime()
+            if (!job.isDone || now < nextPresentation) return
+            val (quality, pixels) = decoding.removeFirst().join() ?: return
+            val period = 1_000_000_000L / quality.fps
+            nextPresentation = if (now - nextPresentation >= period) now + period else nextPresentation + period
+            if (texture?.pixels?.width != quality.width) {
+                texture?.close()
+                texture = null
+            }
+            val target = texture ?: DynamicTexture({ "Differangle Studio" },
+                NativeImage(quality.width, quality.height, false)).also { texture = it }
+            target.pixels.pixelBytes.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(pixels)
+            target.upload()
+            reusable = pixels
+            presented++
+        }
+
         fun tick(request: MediaRequest) {
             fit = request.config.fit
-            decoding?.takeIf { it.isDone }?.let { job ->
-                decoding = null
-                job.join()?.let { (quality, pixels) ->
-                    val width = quality.width
-                    val height = quality.height
-                    if (texture?.pixels?.width != width) {
-                        texture?.close()
-                        texture = null
-                    }
-                    val target = texture ?: DynamicTexture({ "Differangle Studio" },
-                        NativeImage(width, height, false)).also { texture = it }
-                    target.pixels.pixelBytes.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(pixels)
-                    target.upload()
-                }
+            if (!audio && !failed && queue.isNotEmpty() && request.config.audioEnabled) {
+                failed = true
+                Minecraft.getInstance().player?.sendSystemMessage(Component.literal("无法播放直播声音，请安装 WaterMedia 和 WaterMedia Binaries"))
             }
             if (!audio || !request.config.audioEnabled || failed) {
-                queue.clear()
                 stopAudio()
                 return
             }
@@ -127,7 +147,7 @@ object LiveClient {
             try {
                 val gain = Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.RECORDS)
                 val current = output ?: SpatialAudioOutput(4).also { output = it }
-                current.update(request, DifferangleClientPlayback.adjustGain(request, gain))
+                current.update(request, DifferangleClientPlayback.adjustGain(request, gain, live = true))
                 val sink = writer ?: PcmWriter(current.engine).also { writer = it }
                 while (queue.isNotEmpty()) {
                     mix(queue.first(), pcm, !localPublisher)
@@ -138,6 +158,7 @@ object LiveClient {
                 failed = true
                 stopAudio()
                 logger.warn("[studio] failed to play live audio", failure)
+                Minecraft.getInstance().player?.sendSystemMessage(Component.literal("直播声音播放失败，请检查 WaterMedia 版本和客户端日志"))
             }
         }
 
@@ -170,7 +191,7 @@ object LiveClient {
 
     private data class Frame(val quality: LiveQuality, val pixels: IntArray)
 
-    private fun decode(frame: ByteArray): Frame? {
+    private fun decode(frame: ByteArray, reuse: IntArray?): Frame? {
         val reader = ImageIO.getImageReadersByFormatName("JPEG").next()
         try {
             MemoryCacheImageInputStream(frame.inputStream()).use {
@@ -180,11 +201,25 @@ object LiveClient {
                 } ?: return null
                 val image = reader.read(0)
                 // 纹理的原点在左下角。解码线程完成翻转和 ARGB 到 ABGR 的转换。
-                val pixels = IntArray(image.width * image.height)
-                image.getRGB(0, 0, image.width, image.height, pixels, pixels.size - image.width, -image.width)
-                for (i in pixels.indices) {
-                    val p = pixels[i]
-                    pixels[i] = (p and 0xff00ff00.toInt()) or ((p and 255) shl 16) or ((p ushr 16) and 255)
+                val width = quality.width
+                val height = quality.height
+                val pixels = reuse?.takeIf { it.size == width * height } ?: IntArray(width * height)
+                if (image.type == BufferedImage.TYPE_3BYTE_BGR) {
+                    val bgr = (image.raster.dataBuffer as DataBufferByte).data
+                    for (y in 0 until height) {
+                        var src = (height - 1 - y) * width * 3
+                        var dst = y * width
+                        repeat(width) {
+                            pixels[dst++] = -0x1000000 or ((bgr[src++].toInt() and 255) shl 16) or
+                                ((bgr[src++].toInt() and 255) shl 8) or (bgr[src++].toInt() and 255)
+                        }
+                    }
+                } else {
+                    image.getRGB(0, 0, width, height, pixels, pixels.size - width, -width)
+                    for (i in pixels.indices) {
+                        val p = pixels[i]
+                        pixels[i] = (p and 0xff00ff00.toInt()) or ((p and 255) shl 16) or ((p ushr 16) and 255)
+                    }
                 }
                 return Frame(quality, pixels)
             }

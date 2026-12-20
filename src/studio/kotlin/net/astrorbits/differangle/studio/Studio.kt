@@ -70,7 +70,7 @@ class Studio : ClientModInitializer {
         var videoSound = true
         var originalLevel = 100
         var micLevel = 100
-        var quality = LiveQuality.STANDARD
+        var quality = LiveQuality.HIGH
         private val settings get() = FabricLoader.getInstance().configDir.resolve("differangle/studio.properties").toFile()
         var message = ""
 
@@ -82,7 +82,7 @@ class Studio : ClientModInitializer {
             if (!settings.isFile) return
             runCatching {
                 val values = Properties().apply { settings.inputStream().use { load(it) } }
-                quality = LiveQuality.entries.firstOrNull { it.name == values.getProperty("quality") } ?: LiveQuality.STANDARD
+                quality = LiveQuality.entries.firstOrNull { it.name == values.getProperty("quality") } ?: LiveQuality.HIGH
                 originalLevel = values.getProperty("original")?.toIntOrNull()?.coerceIn(0, 200) ?: 100
                 micLevel = values.getProperty("mic")?.toIntOrNull()?.coerceIn(0, MicrophoneGain.MAX_PERCENT) ?: 100
                 videoSound = values.getProperty("videoSound")?.toBooleanStrictOrNull() ?: true
@@ -115,6 +115,26 @@ class Studio : ClientModInitializer {
             if (!entity.config.enabled || entity.isRemoved) { message = "请先启用屏幕"; return }
             if (!ClientPlayNetworking.canSend(LivePacket.TYPE)) { message = "服务端不支持直播"; return }
             if (source == null && !mic) { message = "请选择画面或开启麦克风"; return }
+            if (source is Source.Video) {
+                if (!source.file.isFile) { message = "视频文件不存在，请重新选择"; return }
+                if (!FabricLoader.getInstance().isModLoaded("watermedia")) {
+                    message = "播放本地视频需要 WaterMedia 和 WaterMedia Binaries"
+                    return
+                }
+                val ready = try {
+                    org.watermedia.api.codecs.CodecsAPI.ffmpegLoaded()
+                } catch (failure: LinkageError) {
+                    logger.warn("[studio] failed to load WaterMedia codecs", failure)
+                    false
+                }
+                if (!ready) {
+                    message = "WaterMedia 解码器未加载，请检查 Binaries 和编解码设置"
+                    return
+                }
+            } else if (source != null && !WindowsAudio.available) {
+                message = "当前版本未包含 Windows 画面采集程序"
+                return
+            }
             if (source is Source.Window && (source.pid == 0L || WindowsAudio.windowPid(source.hwnd) != source.pid)) {
                 message = "窗口已关闭，请重新选择"
                 return
@@ -122,8 +142,8 @@ class Studio : ClientModInitializer {
             val input = try {
                 Capture(source, quality, original)
             } catch (failure: Exception) {
-                logger.warn("[studio] failed to launch FFmpeg", failure)
-                message = "无法启动 FFmpeg，请检查安装路径"
+                logger.warn("[studio] failed to start capture", failure)
+                message = "无法启动采集，请检查客户端日志"
                 return
             }
             if (mic && !switchMic(input, true)) {
@@ -192,7 +212,9 @@ class Studio : ClientModInitializer {
                 return
             }
             if (input.ended) { stop("播放结束"); return }
-            for (part in input.next(base, originalLevel, micLevel).split()) ClientPlayNetworking.send(part)
+            for (frame in input.next(base, originalLevel, micLevel)) {
+                for (part in frame.split()) ClientPlayNetworking.send(part)
+            }
             if (ticks++ % 20 == 0) {
                 val state = if (input.paused) "视频已暂停" else "直播中"
                 val mic = if (input.micOn) "麦克风已开启" else "麦克风已关闭"

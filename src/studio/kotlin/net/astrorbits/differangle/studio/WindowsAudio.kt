@@ -5,8 +5,12 @@ import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.ptr.IntByReference
 import net.astrorbits.differangle.media.LivePacket
+import net.fabricmc.loader.api.FabricLoader
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.concurrent.ArrayBlockingQueue
 
 /** 每次启用声音都创建独立的采集进程和队列，关闭时丢弃尚未发送的样本。 */
@@ -51,18 +55,28 @@ class WindowsAudio(target: Long, desktop: Boolean) : AutoCloseable {
     }
 
     companion object {
-        private const val RESOURCE = "/native/windows-x64/studio-audio.exe"
+        private const val RESOURCE = "/native/windows-x64/studio-capture.exe"
         private val logger = LoggerFactory.getLogger("Differangle")
         val available = WindowsAudio::class.java.getResource(RESOURCE) != null
-        private val executable by lazy {
-            val directory = Files.createTempDirectory("differangle-audio-").toFile()
-            directory.deleteOnExit()
-            val file = directory.resolve("studio-audio.exe")
-            checkNotNull(WindowsAudio::class.java.getResourceAsStream(RESOURCE)) { "Missing WASAPI helper" }.use {
-                Files.copy(it, file.toPath())
+        internal val executable by lazy {
+            val bytes = checkNotNull(WindowsAudio::class.java.getResourceAsStream(RESOURCE)) {
+                "Missing Windows capture helper"
+            }.use { it.readBytes() }
+            // 同一版本的采集程序使用固定路径，供 Windows 识别应用权限。
+            val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+            val directory = FabricLoader.getInstance().gameDir.resolve(".fabric/differangle/$digest")
+            Files.createDirectories(directory)
+            val file = directory.resolve("studio-capture.exe")
+            if (!Files.isRegularFile(file) || Files.size(file) != bytes.size.toLong() || !Files.readAllBytes(file).contentEquals(bytes)) {
+                val temp = Files.createTempFile(directory, "capture-", ".tmp")
+                try {
+                    Files.write(temp, bytes)
+                    Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    Files.deleteIfExists(temp)
+                }
             }
-            file.deleteOnExit()
-            file.absolutePath
+            file.toAbsolutePath().toString()
         }
 
         fun windowPid(handle: Long): Long {

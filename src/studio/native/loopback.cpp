@@ -89,7 +89,10 @@ static HRESULT capture(HANDLE parent, DWORD target, bool desktop) {
     return audio->Stop();
 }
 
+int captureGraphics(wchar_t** argv);
+
 int wmain(int argc, wchar_t** argv) {
+    if (argc == 8) return captureGraphics(argv);
     if (argc != 4) return 1;
     const DWORD parentId = wcstoul(argv[1], nullptr, 10);
     const DWORD targetId = wcstoul(argv[2], nullptr, 10);

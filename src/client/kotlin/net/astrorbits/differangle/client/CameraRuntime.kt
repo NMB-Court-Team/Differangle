@@ -239,6 +239,7 @@ class CameraRuntime : AutoCloseable {
         phaseCompositeMillis = 0.0
         val client = Minecraft.getInstance()
         syncWorld(client)
+        LiveClient.present()
         if (world == null || (system.screens().isEmpty() && net.astrorbits.differangle.client.world.WorldClient.debugCameras.isEmpty()) || lastError != null) return
         compatibilityProblem()?.let { fail(it); return }
         val dispatcher = renderContext.levelRenderer().sectionRenderDispatcher()
