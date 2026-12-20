@@ -25,7 +25,8 @@ class Capture(val source: Source?, val quality: LiveQuality, original: Boolean) 
     @Volatile var hasAudioTrack: Boolean? = null
         private set
     private val frames = ArrayBlockingQueue<StudioFrame>(3)
-    private val voice = ArrayBlockingQueue<ByteArray>(3)
+    private val voice = ArrayBlockingQueue<ByteArray>(6)
+    private var bufferingVoice = true
     private var microphoneGain = MicrophoneGain()
     val micLevelDb get() = microphoneGain.levelDb
     private var graphics: Process? = null
@@ -103,6 +104,7 @@ class Capture(val source: Source?, val quality: LiveQuality, original: Boolean) 
         line = null
         old?.close()
         voice.clear()
+        bufferingVoice = true
         microphoneGain = MicrophoneGain()
         if (!enabled) return
         val format = AudioFormat(48000f, 16, 1, true, false)
@@ -185,7 +187,9 @@ class Capture(val source: Source?, val quality: LiveQuality, original: Boolean) 
             video = lastFrame
             heartbeat = 0
         }
-        val voiceData = if (micOn) voice.poll() else null
+        // 麦克风和游戏刻不共用时钟，先留一包余量，避免采集线程稍晚就插入整包静音。
+        val voiceData = if (micOn && (!bufferingVoice || voice.size >= 2)) voice.poll() else null
+        bufferingVoice = voiceData == null
         val first = LivePacket(base.pos, base.screen, base.session, false, video ?: byteArrayOf(),
             scalePcm(audio, if (original) originalLevel else 0), microphoneGain.process(voiceData, micLevel))
         val extra = second ?: return listOf(first)

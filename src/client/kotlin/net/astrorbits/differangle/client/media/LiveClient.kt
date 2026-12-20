@@ -2,6 +2,7 @@ package net.astrorbits.differangle.client.media
 
 import com.mojang.blaze3d.platform.NativeImage
 import net.astrorbits.differangle.client.world.WorldClient
+import net.astrorbits.differangle.media.LiveAudioBuffer
 import net.astrorbits.differangle.media.LivePacket
 import net.astrorbits.differangle.media.LiveQuality
 import net.astrorbits.differangle.media.MediaFit
@@ -17,7 +18,6 @@ import net.minecraft.sounds.SoundSource
 import org.slf4j.LoggerFactory
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferByte
-import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -41,12 +41,12 @@ object LiveClient {
             val previous = streams[id]
             if (packet.end) {
                 if (packet.session == publishing) rejected?.invoke(packet.session)
-                if (previous?.session == packet.session) streams.remove(id)?.close()
+                if (previous?.session == packet.session) previous.ending = true
                 return@registerGlobalReceiver
             }
             val block = WorldClient.blocks.firstOrNull { it.screenUuid == packet.screen && it.blockPos == packet.pos }
             if (block == null || !block.config.enabled) return@registerGlobalReceiver
-            if (previous != null && previous.session != packet.session) streams.remove(id)?.close()
+            if (previous != null && (previous.ending || previous.session != packet.session)) streams.remove(id)?.close()
             val stream = streams.getOrPut(id) { Stream(packet.session) }
             stream.receive(packet)
         }
@@ -60,7 +60,10 @@ object LiveClient {
                 true
             } else {
                 stream.tick(request)
-                false
+                if (stream.drained) {
+                    stream.close()
+                    true
+                } else false
             }
         }
     }
@@ -88,8 +91,9 @@ object LiveClient {
         private var nextPresentation = 0L
         private val decoding = ArrayDeque<CompletableFuture<Frame?>>()
         private var reusable: IntArray? = null
-        private val pcm = ByteBuffer.allocateDirect(LivePacket.STEREO).order(ByteOrder.LITTLE_ENDIAN)
-        private val queue = ArrayDeque<LivePacket>()
+        private val queue = LiveAudioBuffer()
+        var ending = false
+        val drained get() = ending && queue.empty && (output?.engine?.pendingMillis() ?: 0L) == 0L
         var output: SpatialAudioOutput? = null
             private set
         private var writer: PcmWriter? = null
@@ -108,10 +112,7 @@ object LiveClient {
                 }
             }
             if (localPublisher && !monitorOriginal) return
-            if (packet.sound.isNotEmpty() || packet.mic.isNotEmpty() && !localPublisher) {
-                if (queue.size >= 3) queue.removeFirst()
-                queue.addLast(packet)
-            }
+            queue.add(packet.sound, if (localPublisher) byteArrayOf() else packet.mic, lastPacket)
         }
 
         fun present() {
@@ -135,7 +136,7 @@ object LiveClient {
 
         fun tick(request: MediaRequest) {
             fit = request.config.fit
-            if (!audio && !failed && queue.isNotEmpty() && request.config.audioEnabled) {
+            if (!audio && !failed && !queue.empty && request.config.audioEnabled) {
                 failed = true
                 Minecraft.getInstance().player?.sendSystemMessage(Component.literal("无法播放直播声音，请安装 WaterMedia 和 WaterMedia Binaries"))
             }
@@ -143,17 +144,13 @@ object LiveClient {
                 stopAudio()
                 return
             }
-            if (queue.isEmpty() && output == null) return
+            if (queue.empty && output == null) return
             try {
                 val gain = Minecraft.getInstance().options.getFinalSoundSourceVolume(SoundSource.RECORDS)
                 val current = output ?: SpatialAudioOutput(4).also { output = it }
                 current.update(request, DifferangleClientPlayback.adjustGain(request, gain, live = true))
                 val sink = writer ?: PcmWriter(current.engine).also { writer = it }
-                while (queue.isNotEmpty()) {
-                    mix(queue.first(), pcm, !localPublisher)
-                    if (!sink.offer(pcm)) break
-                    queue.removeFirst()
-                }
+                if (!queue.empty) queue.drain(System.nanoTime(), current.engine.pendingMillis() > 0, ending, sink::offer)
             } catch (failure: Throwable) {
                 failed = true
                 stopAudio()
@@ -173,20 +170,6 @@ object LiveClient {
             stopAudio()
             texture?.close()
         }
-    }
-
-    private fun mix(packet: LivePacket, target: ByteBuffer, includeMic: Boolean) {
-        val sound = ByteBuffer.wrap(packet.sound).order(ByteOrder.LITTLE_ENDIAN)
-        val mic = ByteBuffer.wrap(packet.mic).order(ByteOrder.LITTLE_ENDIAN)
-        target.clear()
-        repeat(LivePacket.STEREO / 4) {
-            val voice = if (includeMic && mic.hasRemaining()) mic.short.toInt() else 0
-            repeat(2) {
-                val sample = if (sound.hasRemaining()) sound.short.toInt() else 0
-                target.putShort((sample + voice).coerceIn(-32768, 32767).toShort())
-            }
-        }
-        target.flip()
     }
 
     private data class Frame(val quality: LiveQuality, val pixels: IntArray)
